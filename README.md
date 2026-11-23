@@ -33,7 +33,29 @@ uv sync
 
 `uv sync` tạo môi trường `.venv` và cài thư viện theo `pyproject.toml` và `uv.lock`, bao gồm `ipykernel` trong nhóm `dev` mặc định. Khi chạy lệnh bằng `uv run`, không cần kích hoạt `.venv` thủ công.
 
-### 3. Đăng ký kernel cho notebook (.ipynb)
+### 3. Kích hoạt môi trường ảo
+
+Trên Linux/macOS (Bash hoặc Zsh):
+
+```bash
+source .venv/bin/activate
+```
+
+Trên Windows (PowerShell):
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+Sau khi kích hoạt, terminal thường hiển thị tiền tố `(.venv)`. Bạn có thể dùng trực tiếp lệnh `python` trong môi trường này.
+
+Để thoát môi trường ảo:
+
+```bash
+deactivate
+```
+
+### 4. Đăng ký kernel cho notebook (.ipynb)
 
 ```bash
 uv run python -m ipykernel install --user --name dl-final-pro --display-name "Python (dl-final-pro)"
