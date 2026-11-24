@@ -1,0 +1,257 @@
+"""Task 3: Image-to-LaTeX (im2latex-100k).
+
+CNN encoder + LSTM decoder, so sánh có / không có attention.
+Chạy trên máy (từ thư mục gốc):  python -m task3_im2latex.train
+Chạy trên Kaggle: dán toàn bộ file này vào một ô notebook, bật GPU và Internet.
+"""
+import json
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+import matplotlib.pyplot as plt
+import tensorflow as tf
+import keras
+from keras import layers, ops
+from datasets import load_dataset, load_from_disk
+
+# Khi dán vào notebook Kaggle thì không có __file__: dùng thư mục làm việc (/kaggle/working).
+TASK_DIR = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
+ARTIFACTS = TASK_DIR / "artifacts"
+LOCAL_DATA = TASK_DIR.parent / "data" / "im2latex-100k"
+
+IMG_H, IMG_W = 64, 320
+MAX_TOKENS = 150              # công thức dài nhất trong train/val (xem notebooks/EDA.ipynb)
+SEQ_LEN = MAX_TOKENS + 2      # thêm <start> và <end>
+SPECIALS = ["<pad>", "<start>", "<end>", "<unk>"]
+PAD, START, END, UNK = range(4)
+EMB = 256                     # kích thước embedding của token
+UNITS = 512                   # số chiều của đặc trưng ảnh và của LSTM
+BATCH_SIZE = 64
+EPOCHS = 20
+SANITY_N = 128                # số mẫu cho bước kiểm tra "học thuộc"
+SANITY_EPOCHS = 150
+
+
+def load_data():
+    # Trên máy: đọc data/ đã tải sẵn. Trên Kaggle: tải từ Hugging Face (cần bật Internet).
+    if LOCAL_DATA.exists():
+        return load_from_disk(str(LOCAL_DATA))
+    return load_dataset("yuntian-deng/im2latex-100k")
+
+
+def build_vocab(formulas):
+    # Từ điển xây từ tập train, sắp theo tần suất giảm dần.
+    counts = Counter(t for f in formulas for t in f.split())
+    return SPECIALS + sorted(counts, key=lambda t: (-counts[t], t))
+
+
+def encode(formula, token_to_id):
+    seq = [START] + [token_to_id.get(t, UNK) for t in formula.split()] + [END]
+    return seq + [PAD] * (SEQ_LEN - len(seq))
+
+
+def strip_ids(ids):
+    # Bỏ <start> ở đầu (nếu có) và cắt tại <end> đầu tiên.
+    ids = [int(i) for i in ids if i != START]
+    return ids[:ids.index(END)] if END in ids else ids
+
+
+def decode_ids(ids, id_to_token):
+    return " ".join(id_to_token[i] for i in strip_ids(ids))
+
+
+def to_gray_array(data):
+    # Ảnh RGB 320x64 -> ảnh xám uint8 (N, 64, 320, 1). Việc chia 255 nằm trong mô hình.
+    out = np.empty((len(data), IMG_H, IMG_W, 1), dtype="uint8")
+    for start in range(0, len(data), 1000):
+        images = data[start:start + 1000]["image"]
+        out[start:start + len(images), :, :, 0] = np.stack([np.asarray(im.convert("L")) for im in images])
+    return out
+
+
+class PositionEmbedding(layers.Layer):
+    # Cộng một vector học được cho mỗi ô trong lưới 8x40 để decoder biết vị trí của đặc trưng.
+    def build(self, input_shape):
+        self.pos = self.add_weight(shape=tuple(input_shape[1:]), initializer="random_normal", name="pos")
+
+    def call(self, x):
+        return x + self.pos
+
+
+def build_models(use_attention, vocab_size):
+    # Encoder: CNN thu nhỏ ảnh 8 lần (64x320 -> 8x40), mỗi ô thành 1 vector -> 320 vector.
+    image = keras.Input((IMG_H, IMG_W, 1), name="image")
+    x = layers.Rescaling(1 / 255)(image)
+    for filters, pool in [(64, True), (128, True), (256, False), (256, True), (512, False)]:
+        x = layers.Conv2D(filters, 3, padding="same", use_bias=False)(x)
+        # momentum=0.9 (mặc định 0.99): thống kê dùng khi dự đoán cập nhật kịp theo trọng số.
+        # Với 0.99, mô hình train tốt nhưng khi tự sinh chuỗi lại không "nhìn" thấy ảnh.
+        x = layers.BatchNormalization(momentum=0.9)(x)
+        x = layers.ReLU()(x)
+        if pool:
+            x = layers.MaxPooling2D(2)(x)
+    x = layers.Reshape((-1, 512))(x)
+    features = PositionEmbedding()(layers.Dense(UNITS)(x))
+    pooled = layers.GlobalAveragePooling1D()(features)
+    h0 = layers.Dense(UNITS, activation="tanh")(pooled)   # trạng thái đầu của LSTM lấy từ ảnh
+    c0 = layers.Dense(UNITS, activation="tanh")(pooled)
+    encoder = keras.Model(image, [features, h0, c0], name="encoder")
+
+    # Decoder: LSTM, mỗi bước nhìn lại các vector ảnh qua attention (nếu có).
+    embed = layers.Embedding(vocab_size, EMB)
+    lstm = layers.LSTM(UNITS, return_sequences=True, return_state=True)
+    # Attention kiểu Luong (tích vô hướng). Không dùng AdditiveAttention vì nó tạo
+    # mảng batch x 151 x 320 x 512 (khoảng 6 GB với batch 64), dễ hết bộ nhớ GPU.
+    attention = layers.Attention(use_scale=True)
+    combine = layers.Dense(UNITS, activation="tanh")
+    classifier = layers.Dense(vocab_size)
+
+    def decode(tokens, feats, h, c):
+        out, h, c = lstm(embed(tokens), initial_state=[h, c])
+        if use_attention:
+            out = layers.Concatenate()([out, attention([out, feats])])
+        return classifier(combine(out)), h, c
+
+    # Mô hình để train (teacher forcing): đưa cả chuỗi đúng vào cùng lúc.
+    tokens = keras.Input((SEQ_LEN - 1,), dtype="int32", name="dec_in")
+    logits, _, _ = decode(tokens, features, h0, c0)
+    model = keras.Model([image, tokens], logits, name="attention" if use_attention else "no_attention")
+
+    # Mô hình 1 bước để sinh chuỗi: mỗi lần đoán 1 token, dùng chung trọng số với mô hình train.
+    step_token = keras.Input((1,), dtype="int32")
+    step_feats = keras.Input(tuple(features.shape[1:]))
+    step_h, step_c = keras.Input((UNITS,)), keras.Input((UNITS,))
+    step_logits, new_h, new_c = decode(step_token, step_feats, step_h, step_c)
+    # Mô hình không attention chỉ thấy ảnh qua trạng thái đầu h0, c0 nên không nhận feats.
+    step_inputs = [step_token, step_feats, step_h, step_c] if use_attention else [step_token, step_h, step_c]
+    decoder_step = keras.Model(step_inputs, [step_logits, new_h, new_c])
+    return model, encoder, decoder_step
+
+
+def masked_accuracy(y_true, y_pred):
+    # Độ chính xác từng token, bỏ qua <pad>.
+    y_true = ops.cast(y_true, "int32")
+    mask = ops.cast(ops.not_equal(y_true, PAD), "float32")
+    correct = ops.cast(ops.equal(ops.cast(ops.argmax(y_pred, axis=-1), "int32"), y_true), "float32")
+    return ops.sum(correct * mask) / ops.sum(mask)
+
+
+def compile_model(model):
+    model.compile(
+        optimizer=keras.optimizers.Adam(1e-3),
+        loss=keras.losses.SparseCategoricalCrossentropy(from_logits=True, ignore_class=PAD),
+        metrics=[masked_accuracy],
+    )
+
+
+def greedy_decode(encoder, decoder_step, images, id_to_token, batch_size=256):
+    # Sinh chuỗi: mỗi bước chọn token có xác suất cao nhất, dừng khi mọi mẫu đã ra <end>.
+    results = []
+    for start in range(0, len(images), batch_size):
+        feats, h, c = encoder.predict_on_batch(images[start:start + batch_size])
+        token = np.full((len(feats), 1), START, dtype="int32")
+        done = np.zeros(len(feats), dtype=bool)
+        steps = []
+        for _ in range(SEQ_LEN - 1):
+            inputs = [token, feats, h, c] if len(decoder_step.inputs) == 4 else [token, h, c]
+            logits, h, c = decoder_step.predict_on_batch(inputs)
+            token = logits[:, -1].argmax(axis=-1).astype("int32")[:, None]
+            steps.append(token[:, 0])
+            done |= token[:, 0] == END
+            if done.all():
+                break
+        results += [decode_ids(row, id_to_token) for row in np.stack(steps, axis=1)]
+    return results
+
+
+def plot_histories(histories, path):
+    colors = {"attention": "#2a78d6", "no_attention": "#eb6834"}
+    fig, ax = plt.subplots(figsize=(9, 4))
+    for name, h in histories.items():
+        ax.plot(h["loss"], color=colors[name], linewidth=2, label=f"{name} - train")
+        ax.plot(h["val_loss"], color=colors[name], linewidth=2, linestyle="--", label=f"{name} - val")
+    ax.set_xlabel("Epoch")
+    ax.set_ylabel("Loss")
+    ax.set_title("Training and validation loss", loc="left")
+    ax.legend(frameon=False)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.grid(axis="y", alpha=0.3)
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
+def main():
+    keras.utils.set_random_seed(42)
+    print("TensorFlow", tf.__version__, "| Keras", keras.__version__)
+    print("GPU:", tf.config.list_physical_devices("GPU"))
+    ARTIFACTS.mkdir(exist_ok=True)
+
+    # Bước 2: tiền xử lý.
+    ds = load_data()
+    formulas = {split: ds[split]["formula"] for split in ["train", "val"]}
+    assert max(len(f.split()) for split in formulas for f in formulas[split]) <= MAX_TOKENS
+    id_to_token = build_vocab(formulas["train"])
+    token_to_id = {t: i for i, t in enumerate(id_to_token)}
+    (ARTIFACTS / "vocab.json").write_text(json.dumps(id_to_token, ensure_ascii=False), encoding="utf-8")
+    print("Vocabulary size (incl. special tokens):", len(id_to_token))
+
+    Y = {split: np.array([encode(f, token_to_id) for f in formulas[split]], dtype="int32") for split in formulas}
+    dec_in = {split: Y[split][:, :-1] for split in Y}   # <start> x1 ... xn
+    dec_out = {split: Y[split][:, 1:] for split in Y}   # x1 ... xn <end>
+    targets = {split: [" ".join(f.split()) for f in formulas[split]] for split in formulas}
+    # Kiểm tra: mã hoá rồi giải mã phải ra lại đúng công thức gốc.
+    assert all(decode_ids(y, id_to_token) == t for y, t in zip(Y["train"], targets["train"]))
+    print("Round-trip OK on all", len(Y["train"]), "train formulas")
+    X = {split: to_gray_array(ds[split]) for split in formulas}
+    print("X train:", X["train"].shape, "| X val:", X["val"].shape)
+
+    # Bước 3: kiểm tra kích thước trên 1 batch (chưa train).
+    for use_attention in [True, False]:
+        model, _, _ = build_models(use_attention, len(id_to_token))
+        logits = model.predict_on_batch([X["train"][:64], dec_in["train"][:64]])
+        print(model.name, "| params:", f"{model.count_params():,}", "| output:", logits.shape)
+        assert logits.shape == (64, SEQ_LEN - 1, len(id_to_token))
+
+    # Bước 4a: kiểm tra code trước khi train thật bằng cách cho mô hình học thuộc SANITY_N mẫu.
+    # Nếu code đúng, loss về gần 0 và mô hình đoán lại đúng gần hết các mẫu này.
+    model, encoder, decoder_step = build_models(True, len(id_to_token))
+    compile_model(model)
+    n = SANITY_N
+    history = model.fit([X["train"][:n], dec_in["train"][:n]], dec_out["train"][:n],
+                        batch_size=32, epochs=SANITY_EPOCHS, verbose=0)
+    preds = greedy_decode(encoder, decoder_step, X["train"][:n], id_to_token)
+    n_match = sum(p == t for p, t in zip(preds, targets["train"][:n]))
+    print(f"SANITY CHECK: final loss {history.history['loss'][-1]:.4f}, "
+          f"exact match {n_match}/{len(preds)} memorized samples")
+
+    # Bước 4b: train thật 2 mô hình: có attention và không có attention.
+    histories = {}
+    for use_attention in [True, False]:
+        model, encoder, decoder_step = build_models(use_attention, len(id_to_token))
+        compile_model(model)
+        callbacks = [
+            keras.callbacks.ModelCheckpoint(str(ARTIFACTS / f"{model.name}.weights.h5"),
+                                            save_best_only=True, save_weights_only=True),
+            keras.callbacks.ReduceLROnPlateau(factor=0.5, patience=1, min_lr=1e-5),
+            keras.callbacks.EarlyStopping(patience=3, restore_best_weights=True),
+        ]
+        history = model.fit(
+            [X["train"], dec_in["train"]], dec_out["train"],
+            validation_data=([X["val"], dec_in["val"]], dec_out["val"]),
+            batch_size=BATCH_SIZE, epochs=EPOCHS, callbacks=callbacks, verbose=2,
+        )
+        histories[model.name] = {k: [float(v) for v in vals] for k, vals in history.history.items()}
+        (ARTIFACTS / f"history_{model.name}.json").write_text(json.dumps(histories[model.name]), encoding="utf-8")
+
+        # Xem nhanh 5 mẫu val.
+        for p, t in zip(greedy_decode(encoder, decoder_step, X["val"][:5], id_to_token), targets["val"][:5]):
+            print("TRUE:", t)
+            print("PRED:", p, "\n")
+
+    plot_histories(histories, ARTIFACTS / "loss_curves.png")
+    print("Saved to", ARTIFACTS)
+
+
+if __name__ == "__main__":
+    main()
