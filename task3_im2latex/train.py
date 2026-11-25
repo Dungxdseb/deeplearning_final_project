@@ -1,6 +1,6 @@
 """Task 3: Image-to-LaTeX (im2latex-100k).
 
-CNN encoder + LSTM decoder, so sánh có / không có attention.
+DenseNet encoder + LSTM decoder, so sánh có / không có attention.
 Chạy trên máy (từ thư mục gốc):  python -m task3_im2latex.train
 Chạy trên Kaggle: dán toàn bộ file này vào một ô notebook, bật GPU và Internet.
 """
@@ -30,7 +30,7 @@ UNITS = 512                   # số chiều của đặc trưng ảnh và của
 BATCH_SIZE = 64
 EPOCHS = 20
 SANITY_N = 128                # số mẫu cho bước kiểm tra "học thuộc"
-SANITY_EPOCHS = 150
+SANITY_EPOCHS = 300           # DenseNet học thuộc chậm hơn CNN thường nên cần nhiều epoch hơn
 
 
 def load_data():
@@ -79,18 +79,36 @@ class PositionEmbedding(layers.Layer):
         return x + self.pos
 
 
+def batch_norm():
+    # momentum=0.9 (mặc định 0.99): thống kê dùng khi dự đoán cập nhật kịp theo trọng số.
+    # Với 0.99, mô hình train tốt nhưng khi tự sinh chuỗi lại không "nhìn" thấy ảnh.
+    return layers.BatchNormalization(momentum=0.9)
+
+
+def dense_block(x, n_layers, growth):
+    # Mỗi lớp nhận đặc trưng của tất cả các lớp trước (nối theo kênh), nhờ đó giữ được
+    # chi tiết nhỏ (chỉ số trên/dưới) từ các lớp nông. Lớp 1x1 (bottleneck) giảm tính toán.
+    for _ in range(n_layers):
+        y = layers.ReLU()(batch_norm()(x))
+        y = layers.Conv2D(4 * growth, 1, use_bias=False)(y)
+        y = layers.ReLU()(batch_norm()(y))
+        y = layers.Conv2D(growth, 3, padding="same", use_bias=False)(y)
+        x = layers.Concatenate()([x, y])
+    return x
+
+
 def build_models(use_attention, vocab_size):
-    # Encoder: CNN thu nhỏ ảnh 8 lần (64x320 -> 8x40), mỗi ô thành 1 vector -> 320 vector.
+    # Encoder: DenseNet theo poster Stanford (Zheng, Zhou, Hu): 4 khối, growth 16/32/32/32,
+    # giữa các khối chỉ BN + max pooling. Ảnh thu nhỏ 8 lần (64x320 -> 8x40),
+    # 64 + 4*(16+32+32+32) = 512 kênh -> 320 vector, mỗi vector 512 chiều.
     image = keras.Input((IMG_H, IMG_W, 1), name="image")
     x = layers.Rescaling(1 / 255)(image)
-    for filters, pool in [(64, True), (128, True), (256, False), (256, True), (512, False)]:
-        x = layers.Conv2D(filters, 3, padding="same", use_bias=False)(x)
-        # momentum=0.9 (mặc định 0.99): thống kê dùng khi dự đoán cập nhật kịp theo trọng số.
-        # Với 0.99, mô hình train tốt nhưng khi tự sinh chuỗi lại không "nhìn" thấy ảnh.
-        x = layers.BatchNormalization(momentum=0.9)(x)
-        x = layers.ReLU()(x)
+    x = layers.Conv2D(64, 3, padding="same", use_bias=False)(x)
+    x = layers.MaxPooling2D(2)(layers.ReLU()(batch_norm()(x)))                 # 32x160
+    for growth, pool in [(16, (2, 2)), (32, (2, 1)), (32, (1, 2)), (32, None)]:  # 16x80, 8x80, 8x40, 8x40
+        x = batch_norm()(dense_block(x, 4, growth))
         if pool:
-            x = layers.MaxPooling2D(2)(x)
+            x = layers.MaxPooling2D(pool)(x)
     x = layers.Reshape((-1, 512))(x)
     features = PositionEmbedding()(layers.Dense(UNITS)(x))
     pooled = layers.GlobalAveragePooling1D()(features)
