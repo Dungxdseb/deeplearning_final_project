@@ -127,23 +127,28 @@ def build_models(use_attention, vocab_size):
 
     def decode(tokens, feats, h, c):
         out, h, c = lstm(embed(tokens), initial_state=[h, c])
+        scores = None
         if use_attention:
-            out = layers.Concatenate()([out, attention([out, feats])])
-        return classifier(combine(out)), h, c
+            context, scores = attention([out, feats], return_attention_scores=True)
+            out = layers.Concatenate()([out, context])
+        return classifier(combine(out)), h, c, scores
 
     # Mô hình để train (teacher forcing): đưa cả chuỗi đúng vào cùng lúc.
     tokens = keras.Input((SEQ_LEN - 1,), dtype="int32", name="dec_in")
-    logits, _, _ = decode(tokens, features, h0, c0)
+    logits, _, _, _ = decode(tokens, features, h0, c0)
     model = keras.Model([image, tokens], logits, name="attention" if use_attention else "no_attention")
 
     # Mô hình 1 bước để sinh chuỗi: mỗi lần đoán 1 token, dùng chung trọng số với mô hình train.
     step_token = keras.Input((1,), dtype="int32")
     step_feats = keras.Input(tuple(features.shape[1:]))
     step_h, step_c = keras.Input((UNITS,)), keras.Input((UNITS,))
-    step_logits, new_h, new_c = decode(step_token, step_feats, step_h, step_c)
-    # Mô hình không attention chỉ thấy ảnh qua trạng thái đầu h0, c0 nên không nhận feats.
-    step_inputs = [step_token, step_feats, step_h, step_c] if use_attention else [step_token, step_h, step_c]
-    decoder_step = keras.Model(step_inputs, [step_logits, new_h, new_c])
+    step_logits, new_h, new_c, step_scores = decode(step_token, step_feats, step_h, step_c)
+    if use_attention:
+        # Trả thêm điểm attention trên 320 ô ảnh (để vẽ attention map).
+        decoder_step = keras.Model([step_token, step_feats, step_h, step_c], [step_logits, new_h, new_c, step_scores])
+    else:
+        # Mô hình không attention chỉ thấy ảnh qua trạng thái đầu h0, c0 nên không nhận feats.
+        decoder_step = keras.Model([step_token, step_h, step_c], [step_logits, new_h, new_c])
     return model, encoder, decoder_step
 
 
@@ -173,7 +178,7 @@ def greedy_decode(encoder, decoder_step, images, id_to_token, batch_size=256):
         steps = []
         for _ in range(SEQ_LEN - 1):
             inputs = [token, feats, h, c] if len(decoder_step.inputs) == 4 else [token, h, c]
-            logits, h, c = decoder_step.predict_on_batch(inputs)
+            logits, h, c = decoder_step.predict_on_batch(inputs)[:3]   # bỏ điểm attention (nếu có)
             token = logits[:, -1].argmax(axis=-1).astype("int32")[:, None]
             steps.append(token[:, 0])
             done |= token[:, 0] == END
