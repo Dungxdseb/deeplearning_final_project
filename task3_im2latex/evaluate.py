@@ -3,7 +3,8 @@
 Chạy từ thư mục gốc, sau khi đã có task3_im2latex/artifacts/ (train trên Kaggle):
   python -m task3_im2latex.evaluate --split val    # kiểm tra code, so sánh cấu hình: chạy bao nhiêu lần cũng được
   python -m task3_im2latex.evaluate --split test   # đánh giá cuối cùng: chỉ chạy 1 lần, khi đã chốt mô hình
-Chỉ dự đoán (greedy), không train, nên chạy được trên CPU.
+  python -m task3_im2latex.evaluate --split val --beam 5   # beam search thay cho greedy (mặc định --beam 1 = greedy)
+Chỉ dự đoán, không train, nên chạy được trên CPU. Kết quả beam search lưu riêng: eval_<split>_beam<k>.json.
 """
 import argparse
 import json
@@ -11,7 +12,7 @@ import math
 import time
 from collections import Counter
 
-from .train import ARTIFACTS, build_models, greedy_decode, load_data, to_gray_array
+from .train import ARTIFACTS, beam_search_decode, build_models, greedy_decode, load_data, to_gray_array
 
 # tên mô hình: (loại RNN, có attention). Mô hình chưa có trọng số trong artifacts/ sẽ được bỏ qua.
 MODELS = {
@@ -67,7 +68,10 @@ def score(references, hypotheses):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--split", choices=["val", "test"], default="val")
-    split = parser.parse_args().split
+    parser.add_argument("--beam", type=int, default=1, help="1 = greedy, lớn hơn 1 = beam search với beam size này")
+    args = parser.parse_args()
+    split, beam = args.split, args.beam
+    tag = split if beam == 1 else f"{split}_beam{beam}"
 
     ds = load_data()[split]
     id_to_token = json.loads((ARTIFACTS / "vocab.json").read_text(encoding="utf-8"))
@@ -76,7 +80,8 @@ def main():
     references = [formulas[i].split() for i in keep]
     lengths = [len(r) for r in references]
     images = to_gray_array(ds)[keep]
-    print(f"{split}: {len(keep)} samples ({len(formulas) - len(keep)} empty formulas dropped)")
+    print(f"{split}: {len(keep)} samples ({len(formulas) - len(keep)} empty formulas dropped), "
+          f"{'greedy' if beam == 1 else f'beam search (beam size {beam})'}")
 
     results = {}
     predictions = {"index": keep, "reference": [" ".join(r) for r in references]}
@@ -88,7 +93,11 @@ def main():
         start = time.time()
         model, encoder, decoder_step = build_models(use_attention, len(id_to_token), cell)
         model.load_weights(str(weights))
-        hypotheses = [p.split() for p in greedy_decode(encoder, decoder_step, images, id_to_token)]
+        if beam == 1:
+            decoded = greedy_decode(encoder, decoder_step, images, id_to_token)
+        else:
+            decoded = beam_search_decode(encoder, decoder_step, images, id_to_token, beam)
+        hypotheses = [p.split() for p in decoded]
         predictions[name] = [" ".join(h) for h in hypotheses]
 
         results[name] = score(references, hypotheses)
@@ -101,8 +110,8 @@ def main():
         print(f"{name}: exact match {r['exact_match']:.4f} | BLEU-4 {r['bleu4']:.4f} | "
               f"edit similarity {r['edit_similarity']:.4f} ({time.time() - start:.0f}s)")
 
-    (ARTIFACTS / f"eval_{split}.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
-    (ARTIFACTS / f"predictions_{split}.json").write_text(json.dumps(predictions, ensure_ascii=False), encoding="utf-8")
+    (ARTIFACTS / f"eval_{tag}.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+    (ARTIFACTS / f"predictions_{tag}.json").write_text(json.dumps(predictions, ensure_ascii=False), encoding="utf-8")
     print("Saved to", ARTIFACTS)
 
 

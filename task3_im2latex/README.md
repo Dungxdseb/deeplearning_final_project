@@ -19,7 +19,10 @@ uv run python -m task3_im2latex.get_latex_dataset
 ```powershell
 uv run python -m task3_im2latex.evaluate --split val    # kiểm tra, so sánh cấu hình: chạy bao nhiêu lần cũng được
 uv run python -m task3_im2latex.evaluate --split test   # kết quả cuối: chỉ chạy 1 lần, sau khi đã chốt mô hình
+uv run python -m task3_im2latex.evaluate --split val --beam 5   # beam search thay cho greedy (mặc định --beam 1)
 ```
+
+Beam search chậm hơn greedy khoảng 3,5 lần (trên CPU, khoảng 22 phút cho mô hình attention trên tập val). Kết quả beam search lưu riêng thành `eval_<split>_beam<k>.json` và `predictions_<split>_beam<k>.json`.
 
 Kết quả ghi vào `artifacts/eval_<split>.json` (chỉ số tổng và theo độ dài công thức) và `artifacts/predictions_<split>.json` (đáp án và dự đoán từng ảnh).
 
@@ -58,7 +61,7 @@ Mọi ảnh đều 320×64, công thức nằm góc trên trái và giữ nguyê
 - **Model 1** (4.180.159 tham số): không attention, decoder chỉ thấy ảnh qua trạng thái đầu.
 - **Model 2** (4.442.304 tham số): ở mỗi bước, attention kiểu Luong (tích vô hướng, có hệ số scale học được) tính trọng số trên 320 vector ảnh. Vector ngữ cảnh được nối với đầu ra LSTM, qua Dense tanh 512 rồi softmax trên 511 token. Không dùng Bahdanau vì `AdditiveAttention` của Keras tạo mảng batch×151×320×512, khoảng 6 GB với batch 64.
 
-**Train** bằng teacher forcing, cross-entropy bỏ qua `<pad>`, Adam 1e-3, batch 64, tối đa 20 epoch, seed 42. Learning rate giảm một nửa khi `val_loss` không giảm sau 1 epoch (tối thiểu 1e-5). Dừng khi `val_loss` không giảm sau 3 epoch, giữ trọng số có `val_loss` thấp nhất. Trước khi train, mô hình phải học thuộc 128 mẫu để kiểm tra code. **Sinh chuỗi** bằng greedy, tối đa 151 bước.
+**Train** bằng teacher forcing, cross-entropy bỏ qua `<pad>`, Adam 1e-3, batch 64, tối đa 20 epoch, seed 42. Learning rate giảm một nửa khi `val_loss` không giảm sau 1 epoch (tối thiểu 1e-5). Dừng khi `val_loss` không giảm sau 3 epoch, giữ trọng số có `val_loss` thấp nhất. Trước khi train, mô hình phải học thuộc 128 mẫu để kiểm tra code. **Sinh chuỗi** tối đa 151 bước, bằng greedy (mỗi bước chọn token có xác suất cao nhất) hoặc beam search (mỗi bước giữ k chuỗi có tổng log-xác suất cao nhất, cuối cùng chọn chuỗi có log-xác suất trung bình mỗi token cao nhất để không thiên vị chuỗi ngắn).
 
 ## Đánh giá
 
@@ -81,14 +84,16 @@ Kết quả khi train (tập val, teacher forcing, chỉ để theo dõi):
 | Model 1: DenseNet + LSTM | 20/20 | 1,016 | 73,6% |
 | Model 2: DenseNet + LSTM + attention | 13/16 (dừng sớm) | 0,138 | 96,5% |
 
-Đánh giá trên tập val (6.072 ảnh, greedy). Dùng để so sánh và chọn cấu hình, không phải kết quả cuối:
+Đánh giá trên tập val (6.072 ảnh). Dùng để so sánh và chọn cấu hình, không phải kết quả cuối:
 
-| | Exact match | BLEU-4 | Edit similarity |
-|---|---|---|---|
-| Model 1: DenseNet + LSTM | 0,6% | 0,388 | 0,434 |
-| Model 2: DenseNet + LSTM + attention | 41,0% | 0,892 | 0,918 |
+| | Sinh chuỗi | Exact match | BLEU-4 | Edit similarity |
+|---|---|---|---|---|
+| Model 1: DenseNet + LSTM | greedy | 0,6% | 0,388 | 0,434 |
+| | beam 5 | 0,9% | 0,400 | 0,446 |
+| Model 2: DenseNet + LSTM + attention | greedy | 41,0% | 0,892 | 0,918 |
+| | beam 5 | 42,2% | 0,897 | 0,926 |
 
-Exact match của Model 2 giảm từ 64% (công thức 1–20 token) xuống 6% (trên 100 token). 19,5% công thức val chỉ sai 1–2 token.
+Exact match của Model 2 giảm từ 64% (công thức 1–20 token) xuống 6% (trên 100 token). 19,5% công thức val chỉ sai 1–2 token. Beam 5 sửa đúng thêm 117 công thức nhưng làm sai 47 công thức vốn đúng với greedy; phần lợi rõ hơn ở công thức dài.
 
 Kết quả trên tập test (exact match, BLEU-4, edit similarity): chưa chạy, cập nhật sau khi chốt mô hình.
 
