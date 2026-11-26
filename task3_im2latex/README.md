@@ -4,9 +4,15 @@
 
 ## Cách chạy
 
-Chạy từ thư mục gốc. Dataset tải theo README chính vào `data/im2latex-100k/`.
+Chạy từ thư mục gốc. Tải dataset vào `data/im2latex-100k/` (chỉ cần 1 lần):
 
-**Train** trên Kaggle (cần GPU): tạo notebook, bật GPU và Internet, dán toàn bộ `train.py` vào một ô rồi chọn *Save Version → Save & Run All (Commit)*. Trên GPU T4, mỗi epoch khoảng 11 phút, cả lượt chạy khoảng 7 giờ. Tải thư mục `artifacts/` trong tab Output về `task3_im2latex/artifacts/`. Thư mục này không có trên GitHub (đã gitignore), lấy từ nhóm.
+```powershell
+uv run python -m task3_im2latex.get_latex_dataset
+```
+
+**EDA**: `uv run python -m task3_im2latex.eda` in thống kê dữ liệu và lưu hình `eda_*.png` vào `artifacts/figures/`.
+
+**Train** trên Kaggle (cần GPU): tạo notebook, bật GPU và Internet, dán toàn bộ `train.py` vào một ô rồi chọn *Save Version → Save & Run All (Commit)*. Trên GPU T4, mỗi epoch khoảng 11 phút, cả lượt chạy khoảng 7 giờ. Tải thư mục `artifacts/` trong tab Output về `task3_im2latex/artifacts/`. Thư mục này không có trên GitHub (đã gitignore), lấy từ nhóm. Mỗi lượt chạy train 2 mô hình (có và không attention) với cùng loại RNN, chọn bằng `CELL` ở đầu file: hiện là `"gru"` (file kết quả có tiền tố `gru_`); đổi thành `"lstm"` để train lại bản LSTM.
 
 **Đánh giá** (chỉ dự đoán, chạy được trên CPU):
 
@@ -35,7 +41,7 @@ Dùng nguyên cách chia của [yuntian-deng/im2latex-100k](https://huggingface.
 | Val | 6.072 | Chọn epoch tốt nhất, giảm learning rate, dừng sớm, so sánh cấu hình |
 | Test | 6.810 | Đánh giá cuối. Bỏ 22 ảnh có nhãn rỗng, còn 6.788 ảnh |
 
-Mọi ảnh đều 320×64, công thức nằm góc trên trái và giữ nguyên tỉ lệ. Ảnh được chuyển sang ảnh xám, không resize. Công thức đã tách sẵn token bằng dấu cách: từ điển gồm 507 token của tập train và 4 token đặc biệt `<pad>`, `<start>`, `<end>`, `<unk>`. Công thức dài nhất trong train và val có 150 token, nên chuỗi dài 152 khi thêm `<start>` và `<end>`. Token không có trong train được thay bằng `<unk>`. Phân tích chi tiết trong `notebooks/EDA.ipynb`.
+Mọi ảnh đều 320×64, công thức nằm góc trên trái và giữ nguyên tỉ lệ. Ảnh được chuyển sang ảnh xám, không resize. Công thức đã tách sẵn token bằng dấu cách: từ điển gồm 507 token của tập train và 4 token đặc biệt `<pad>`, `<start>`, `<end>`, `<unk>`. Công thức dài nhất trong train và val có 150 token, nên chuỗi dài 152 khi thêm `<start>` và `<end>`. Token không có trong train được thay bằng `<unk>`; val và test chỉ có 8 công thức mỗi tập chứa token như vậy. Riêng `{` và `}` chiếm 33,6% số token. Chi tiết: `eda.py`.
 
 ## Mô hình
 
@@ -47,7 +53,7 @@ Mọi ảnh đều 320×64, công thức nằm góc trên trái và giữ nguyê
 - Lưới được trải thành 320 vector, chiếu về 512 chiều và cộng vector vị trí học được.
 - Mọi lớp BN dùng momentum 0.9. Với mặc định 0.99, mô hình train tốt nhưng khi tự sinh chuỗi lại bỏ qua ảnh (đã kiểm tra trên 8 mẫu: sinh đúng 0/8, đổi sang 0.9 thì 7/8).
 
-**Decoder LSTM** 512 chiều, embedding 256 chiều. Trạng thái đầu lấy từ trung bình 320 vector ảnh.
+**Decoder LSTM** 512 chiều, embedding 256 chiều. Trạng thái đầu lấy từ trung bình 320 vector ảnh. Bản **GRU** thay LSTM bằng GRU cùng kích thước (chỉ có trạng thái h, không có c), ít tham số hơn: 3.525.311 (không attention) và 3.787.456 (attention).
 
 - **Model 1** (4.180.159 tham số): không attention, decoder chỉ thấy ảnh qua trạng thái đầu.
 - **Model 2** (4.442.304 tham số): ở mỗi bước, attention kiểu Luong (tích vô hướng, có hệ số scale học được) tính trọng số trên 320 vector ảnh. Vector ngữ cảnh được nối với đầu ra LSTM, qua Dense tanh 512 rồi softmax trên 511 token. Không dùng Bahdanau vì `AdditiveAttention` của Keras tạo mảng batch×151×320×512, khoảng 6 GB với batch 64.
@@ -74,6 +80,15 @@ Kết quả khi train (tập val, teacher forcing, chỉ để theo dõi):
 |---|---|---|---|
 | Model 1: DenseNet + LSTM | 20/20 | 1,016 | 73,6% |
 | Model 2: DenseNet + LSTM + attention | 13/16 (dừng sớm) | 0,138 | 96,5% |
+
+Đánh giá trên tập val (6.072 ảnh, greedy). Dùng để so sánh và chọn cấu hình, không phải kết quả cuối:
+
+| | Exact match | BLEU-4 | Edit similarity |
+|---|---|---|---|
+| Model 1: DenseNet + LSTM | 0,6% | 0,388 | 0,434 |
+| Model 2: DenseNet + LSTM + attention | 41,0% | 0,892 | 0,918 |
+
+Exact match của Model 2 giảm từ 64% (công thức 1–20 token) xuống 6% (trên 100 token). 19,5% công thức val chỉ sai 1–2 token.
 
 Kết quả trên tập test (exact match, BLEU-4, edit similarity): chưa chạy, cập nhật sau khi chốt mô hình.
 

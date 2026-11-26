@@ -11,11 +11,15 @@ import math
 import time
 from collections import Counter
 
-import numpy as np
-
 from .train import ARTIFACTS, build_models, greedy_decode, load_data, to_gray_array
 
-MODELS = {"no_attention": False, "attention": True}   # Model 1, Model 2
+# tên mô hình: (loại RNN, có attention). Mô hình chưa có trọng số trong artifacts/ sẽ được bỏ qua.
+MODELS = {
+    "no_attention": ("lstm", False),       # Model 1
+    "attention": ("lstm", True),           # Model 2
+    "gru_no_attention": ("gru", False),    # Model 1, decoder GRU
+    "gru_attention": ("gru", True),        # Model 2, decoder GRU
+}
 LENGTH_BINS = [(1, 20), (21, 40), (41, 60), (61, 80), (81, 100), (101, None)]
 
 
@@ -76,10 +80,14 @@ def main():
 
     results = {}
     predictions = {"index": keep, "reference": [" ".join(r) for r in references]}
-    for name, use_attention in MODELS.items():
+    for name, (cell, use_attention) in MODELS.items():
+        weights = ARTIFACTS / f"{name}.weights.h5"
+        if not weights.exists():
+            print(f"{name}: no weights in artifacts/, skipped")
+            continue
         start = time.time()
-        model, encoder, decoder_step = build_models(use_attention, len(id_to_token))
-        model.load_weights(str(ARTIFACTS / f"{name}.weights.h5"))
+        model, encoder, decoder_step = build_models(use_attention, len(id_to_token), cell)
+        model.load_weights(str(weights))
         hypotheses = [p.split() for p in greedy_decode(encoder, decoder_step, images, id_to_token)]
         predictions[name] = [" ".join(h) for h in hypotheses]
 

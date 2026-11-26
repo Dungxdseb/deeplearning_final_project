@@ -61,7 +61,7 @@ deactivate
 uv run python -m ipykernel install --user --name dl-final-pro --display-name "Python (dl-final-pro)"
 ```
 
-Trong VS Code, cài extension **Python** và **Jupyter**, mở `notebooks/EDA.ipynb`, rồi chọn **Select Kernel → Python (dl-final-pro)**.
+Trong VS Code, cài extension **Python** và **Jupyter**, mở file `.ipynb`, rồi chọn **Select Kernel → Python (dl-final-pro)**.
 
 Nếu dùng JupyterLab, khởi chạy bằng:
 
@@ -76,7 +76,7 @@ Mở notebook và chọn kernel **Python (dl-final-pro)**. Xem thêm [hướng d
 Chạy script từ thư mục gốc dự án để tải bộ dữ liệu `yuntian-deng/im2latex-100k` trên Hugging Face:
 
 ```bash
-uv run python get_latex_dataset.py
+uv run python -m task3_im2latex.get_latex_dataset
 ```
 
 Script tải các split của dataset và lưu bằng `save_to_disk` vào:
@@ -85,7 +85,7 @@ Script tải các split của dataset và lưu bằng `save_to_disk` vào:
 data/im2latex-100k/
 ```
 
-Lần tải đầu cần kết nối Internet. Sau khi tải xong, có thể đọc dữ liệu đã lưu trong notebook `notebooks/EDA.ipynb` bằng:
+Lần tải đầu cần kết nối Internet. Sau khi tải xong, có thể đọc dữ liệu đã lưu bằng đoạn code dưới đây. Phân tích dữ liệu (EDA) của Task 3 nằm trong `task3_im2latex/eda.py`.
 
 ```python
 from pathlib import Path

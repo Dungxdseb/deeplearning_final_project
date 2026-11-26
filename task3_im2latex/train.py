@@ -1,8 +1,9 @@
 """Task 3: Image-to-LaTeX (im2latex-100k).
 
-DenseNet encoder + LSTM decoder, so sánh có / không có attention.
+DenseNet encoder + LSTM/GRU decoder, so sánh có / không có attention.
 Chạy trên máy (từ thư mục gốc):  python -m task3_im2latex.train
 Chạy trên Kaggle: dán toàn bộ file này vào một ô notebook, bật GPU và Internet.
+Đổi CELL bên dưới để chọn loại RNN của decoder; mỗi lượt chạy train 2 mô hình (có / không attention).
 """
 import json
 from collections import Counter
@@ -21,12 +22,13 @@ ARTIFACTS = TASK_DIR / "artifacts"
 LOCAL_DATA = TASK_DIR.parent / "data" / "im2latex-100k"
 
 IMG_H, IMG_W = 64, 320
-MAX_TOKENS = 150              # công thức dài nhất trong train/val (xem notebooks/EDA.ipynb)
+MAX_TOKENS = 150              # công thức dài nhất trong train/val (xem eda.py)
 SEQ_LEN = MAX_TOKENS + 2      # thêm <start> và <end>
 SPECIALS = ["<pad>", "<start>", "<end>", "<unk>"]
 PAD, START, END, UNK = range(4)
 EMB = 256                     # kích thước embedding của token
-UNITS = 512                   # số chiều của đặc trưng ảnh và của LSTM
+UNITS = 512                   # số chiều của đặc trưng ảnh và của RNN
+CELL = "gru"                  # loại RNN của decoder: "lstm" hoặc "gru" (bản LSTM đã train trước đó)
 BATCH_SIZE = 64
 EPOCHS = 20
 SANITY_N = 128                # số mẫu cho bước kiểm tra "học thuộc"
@@ -97,7 +99,7 @@ def dense_block(x, n_layers, growth):
     return x
 
 
-def build_models(use_attention, vocab_size):
+def build_models(use_attention, vocab_size, cell="lstm"):
     # Encoder: DenseNet theo poster Stanford (Zheng, Zhou, Hu): 4 khối, growth 16/32/32/32,
     # giữa các khối chỉ BN + max pooling. Ảnh thu nhỏ 8 lần (64x320 -> 8x40),
     # 64 + 4*(16+32+32+32) = 512 kênh -> 320 vector, mỗi vector 512 chiều.
@@ -112,43 +114,47 @@ def build_models(use_attention, vocab_size):
     x = layers.Reshape((-1, 512))(x)
     features = PositionEmbedding()(layers.Dense(UNITS)(x))
     pooled = layers.GlobalAveragePooling1D()(features)
-    h0 = layers.Dense(UNITS, activation="tanh")(pooled)   # trạng thái đầu của LSTM lấy từ ảnh
-    c0 = layers.Dense(UNITS, activation="tanh")(pooled)
-    encoder = keras.Model(image, [features, h0, c0], name="encoder")
+    # Trạng thái đầu của RNN lấy từ ảnh: LSTM cần h0 và c0, GRU chỉ cần h0.
+    init_states = [layers.Dense(UNITS, activation="tanh")(pooled)]
+    if cell == "lstm":
+        init_states.append(layers.Dense(UNITS, activation="tanh")(pooled))
+    encoder = keras.Model(image, [features] + init_states, name="encoder")
 
-    # Decoder: LSTM, mỗi bước nhìn lại các vector ảnh qua attention (nếu có).
+    # Decoder: LSTM hoặc GRU, mỗi bước nhìn lại các vector ảnh qua attention (nếu có).
     embed = layers.Embedding(vocab_size, EMB)
-    lstm = layers.LSTM(UNITS, return_sequences=True, return_state=True)
+    rnn = (layers.GRU if cell == "gru" else layers.LSTM)(UNITS, return_sequences=True, return_state=True)
     # Attention kiểu Luong (tích vô hướng). Không dùng AdditiveAttention vì nó tạo
     # mảng batch x 151 x 320 x 512 (khoảng 6 GB với batch 64), dễ hết bộ nhớ GPU.
     attention = layers.Attention(use_scale=True)
     combine = layers.Dense(UNITS, activation="tanh")
     classifier = layers.Dense(vocab_size)
 
-    def decode(tokens, feats, h, c):
-        out, h, c = lstm(embed(tokens), initial_state=[h, c])
+    def decode(tokens, feats, states):
+        out, *states = rnn(embed(tokens), initial_state=states)
         scores = None
         if use_attention:
             context, scores = attention([out, feats], return_attention_scores=True)
             out = layers.Concatenate()([out, context])
-        return classifier(combine(out)), h, c, scores
+        return classifier(combine(out)), states, scores
 
     # Mô hình để train (teacher forcing): đưa cả chuỗi đúng vào cùng lúc.
     tokens = keras.Input((SEQ_LEN - 1,), dtype="int32", name="dec_in")
-    logits, _, _, _ = decode(tokens, features, h0, c0)
-    model = keras.Model([image, tokens], logits, name="attention" if use_attention else "no_attention")
+    logits, _, _ = decode(tokens, features, init_states)
+    # Mô hình LSTM giữ tên cũ (attention / no_attention) để dùng tiếp trọng số đã train; GRU thêm tiền tố gru_.
+    name = ("gru_" if cell == "gru" else "") + ("attention" if use_attention else "no_attention")
+    model = keras.Model([image, tokens], logits, name=name)
 
     # Mô hình 1 bước để sinh chuỗi: mỗi lần đoán 1 token, dùng chung trọng số với mô hình train.
     step_token = keras.Input((1,), dtype="int32")
     step_feats = keras.Input(tuple(features.shape[1:]))
-    step_h, step_c = keras.Input((UNITS,)), keras.Input((UNITS,))
-    step_logits, new_h, new_c, step_scores = decode(step_token, step_feats, step_h, step_c)
+    step_states = [keras.Input((UNITS,)) for _ in init_states]
+    step_logits, new_states, step_scores = decode(step_token, step_feats, step_states)
     if use_attention:
         # Trả thêm điểm attention trên 320 ô ảnh (để vẽ attention map).
-        decoder_step = keras.Model([step_token, step_feats, step_h, step_c], [step_logits, new_h, new_c, step_scores])
+        decoder_step = keras.Model([step_token, step_feats] + step_states, [step_logits] + new_states + [step_scores])
     else:
-        # Mô hình không attention chỉ thấy ảnh qua trạng thái đầu h0, c0 nên không nhận feats.
-        decoder_step = keras.Model([step_token, step_h, step_c], [step_logits, new_h, new_c])
+        # Mô hình không attention chỉ thấy ảnh qua trạng thái đầu nên không nhận feats.
+        decoder_step = keras.Model([step_token] + step_states, [step_logits] + new_states)
     return model, encoder, decoder_step
 
 
@@ -172,13 +178,14 @@ def greedy_decode(encoder, decoder_step, images, id_to_token, batch_size=256):
     # Sinh chuỗi: mỗi bước chọn token có xác suất cao nhất, dừng khi mọi mẫu đã ra <end>.
     results = []
     for start in range(0, len(images), batch_size):
-        feats, h, c = encoder.predict_on_batch(images[start:start + batch_size])
+        feats, *states = encoder.predict_on_batch(images[start:start + batch_size])   # LSTM: [h, c], GRU: [h]
+        use_feats = len(decoder_step.inputs) == 2 + len(states)   # chỉ mô hình attention nhận feats
         token = np.full((len(feats), 1), START, dtype="int32")
         done = np.zeros(len(feats), dtype=bool)
         steps = []
         for _ in range(SEQ_LEN - 1):
-            inputs = [token, feats, h, c] if len(decoder_step.inputs) == 4 else [token, h, c]
-            logits, h, c = decoder_step.predict_on_batch(inputs)[:3]   # bỏ điểm attention (nếu có)
+            outputs = decoder_step.predict_on_batch([token] + ([feats] if use_feats else []) + states)
+            logits, states = outputs[0], list(outputs[1:1 + len(states)])   # bỏ điểm attention (nếu có)
             token = logits[:, -1].argmax(axis=-1).astype("int32")[:, None]
             steps.append(token[:, 0])
             done |= token[:, 0] == END
@@ -189,11 +196,11 @@ def greedy_decode(encoder, decoder_step, images, id_to_token, batch_size=256):
 
 
 def plot_histories(histories, path):
-    colors = {"attention": "#2a78d6", "no_attention": "#eb6834"}
     fig, ax = plt.subplots(figsize=(9, 4))
     for name, h in histories.items():
-        ax.plot(h["loss"], color=colors[name], linewidth=2, label=f"{name} - train")
-        ax.plot(h["val_loss"], color=colors[name], linewidth=2, linestyle="--", label=f"{name} - val")
+        color = "#eb6834" if name.endswith("no_attention") else "#2a78d6"
+        ax.plot(h["loss"], color=color, linewidth=2, label=f"{name} - train")
+        ax.plot(h["val_loss"], color=color, linewidth=2, linestyle="--", label=f"{name} - val")
     ax.set_xlabel("Epoch")
     ax.set_ylabel("Loss")
     ax.set_title("Training and validation loss", loc="left")
@@ -208,6 +215,7 @@ def main():
     keras.utils.set_random_seed(42)
     print("TensorFlow", tf.__version__, "| Keras", keras.__version__)
     print("GPU:", tf.config.list_physical_devices("GPU"))
+    print("Decoder RNN:", CELL)
     ARTIFACTS.mkdir(exist_ok=True)
 
     # Bước 2: tiền xử lý.
@@ -231,14 +239,14 @@ def main():
 
     # Bước 3: kiểm tra kích thước trên 1 batch (chưa train).
     for use_attention in [True, False]:
-        model, _, _ = build_models(use_attention, len(id_to_token))
+        model, _, _ = build_models(use_attention, len(id_to_token), CELL)
         logits = model.predict_on_batch([X["train"][:64], dec_in["train"][:64]])
         print(model.name, "| params:", f"{model.count_params():,}", "| output:", logits.shape)
         assert logits.shape == (64, SEQ_LEN - 1, len(id_to_token))
 
     # Bước 4a: kiểm tra code trước khi train thật bằng cách cho mô hình học thuộc SANITY_N mẫu.
     # Nếu code đúng, loss về gần 0 và mô hình đoán lại đúng gần hết các mẫu này.
-    model, encoder, decoder_step = build_models(True, len(id_to_token))
+    model, encoder, decoder_step = build_models(True, len(id_to_token), CELL)
     compile_model(model)
     n = SANITY_N
     history = model.fit([X["train"][:n], dec_in["train"][:n]], dec_out["train"][:n],
@@ -251,7 +259,7 @@ def main():
     # Bước 4b: train thật 2 mô hình: có attention và không có attention.
     histories = {}
     for use_attention in [True, False]:
-        model, encoder, decoder_step = build_models(use_attention, len(id_to_token))
+        model, encoder, decoder_step = build_models(use_attention, len(id_to_token), CELL)
         compile_model(model)
         callbacks = [
             keras.callbacks.ModelCheckpoint(str(ARTIFACTS / f"{model.name}.weights.h5"),
@@ -272,7 +280,7 @@ def main():
             print("TRUE:", t)
             print("PRED:", p, "\n")
 
-    plot_histories(histories, ARTIFACTS / "loss_curves.png")
+    plot_histories(histories, ARTIFACTS / f"loss_curves_{CELL}.png")
     print("Saved to", ARTIFACTS)
 
 
