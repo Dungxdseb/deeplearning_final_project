@@ -1,6 +1,6 @@
 # Nhận dạng công thức toán thành mã LaTeX (im2latex-100k)
 
-Đầu vào là ảnh một công thức toán, đầu ra là chuỗi token LaTeX tương ứng. Ví dụ ảnh của $x^I(\sigma + 2\pi, \tau)$ cho ra `x ^ { I } ( \sigma + 2 \pi , \tau )`. So sánh hai mô hình: DenseNet + LSTM (Model 1) và DenseNet + LSTM + attention (Model 2).
+Đầu vào là ảnh một công thức toán, đầu ra là chuỗi token LaTeX tương ứng. Ví dụ ảnh của $x^I(\sigma + 2\pi, \tau)$ cho ra `x ^ { I } ( \sigma + 2 \pi , \tau )`. So sánh hai mô hình: DenseNet + LSTM (Model 1) và DenseNet + LSTM + attention (Model 2). Phần mở rộng: bản thay LSTM bằng GRU của cả hai mô hình, và sinh chuỗi bằng beam search thay cho greedy.
 
 ## Cách chạy
 
@@ -30,9 +30,10 @@ Kết quả ghi vào `artifacts/eval_<split>.json` (chỉ số tổng và theo �
 
 ```powershell
 uv run python -m task3_im2latex.figures --split val    # hoặc --split test cho bản cuối
+uv run python -m task3_im2latex.figures --split test --beam 5   # hình 3-4 cho kết quả beam search
 ```
 
-Đường loss (`training_curves.png`) và attention map (`attention_map.png`) chỉ cần artifacts từ Kaggle. Biểu đồ theo độ dài công thức (`by_length_<split>.png`) và ví dụ đúng/sai (`examples_<split>.png`) cần chạy `evaluate` với cùng `--split` trước.
+Đường loss của 4 mô hình (`training_curves.png`) và attention map của hai bản Model 2 (`attention_map_lstm.png`, `attention_map_gru.png`) chỉ cần artifacts từ Kaggle. Biểu đồ theo độ dài công thức (`by_length_<tag>.png`) và ví dụ đúng/sai (`examples_<tag>.png`) cần chạy `evaluate` với cùng `--split` và `--beam` trước; `<tag>` giống tên file kết quả, ví dụ `test` hoặc `test_beam5`.
 
 ## Dữ liệu
 
@@ -82,20 +83,49 @@ Kết quả khi train (tập val, teacher forcing, chỉ để theo dõi):
 | | Epoch tốt nhất | `val_loss` | Độ chính xác từng token |
 |---|---|---|---|
 | Model 1: DenseNet + LSTM | 20/20 | 1,016 | 73,6% |
+| Model 1: DenseNet + GRU | 20/20 | 1,024 | 73,5% |
 | Model 2: DenseNet + LSTM + attention | 13/16 (dừng sớm) | 0,138 | 96,5% |
+| Model 2: DenseNet + GRU + attention | 10/13 (dừng sớm) | 0,137 | 96,5% |
 
-Đánh giá trên tập val (6.072 ảnh). Dùng để so sánh và chọn cấu hình, không phải kết quả cuối:
+Hai bản Model 1 đến epoch 20 vẫn còn giảm chậm, loss train và val đều cao (khoảng 0,8 và 1,0): mô hình chưa học đủ (underfit). Hai bản Model 2 thì từ khoảng epoch 10, loss train vẫn giảm còn `val_loss` đi ngang (ở epoch tốt nhất, bản LSTM có loss train 0,055 so với val 0,138): khoảng cách train–val rộng dần, nhưng `val_loss` không tăng trở lại nên nhóm coi là chấp nhận được; dừng sớm đã giữ trọng số của epoch có `val_loss` thấp nhất. Bản GRU đạt mức tương đương bản LSTM nhưng sớm hơn 3 epoch.
+
+Đánh giá trên tập val (6.072 ảnh). Dùng để so sánh và kiểm tra, không phải kết quả cuối:
 
 | | Sinh chuỗi | Exact match | BLEU-4 | Edit similarity |
 |---|---|---|---|---|
 | Model 1: DenseNet + LSTM | greedy | 0,6% | 0,388 | 0,434 |
 | | beam 5 | 0,9% | 0,400 | 0,446 |
+| Model 1: DenseNet + GRU | greedy | 0,5% | 0,396 | 0,442 |
+| | beam 5 | 0,9% | 0,407 | 0,452 |
 | Model 2: DenseNet + LSTM + attention | greedy | 41,0% | 0,892 | 0,918 |
 | | beam 5 | 42,2% | 0,897 | 0,926 |
+| Model 2: DenseNet + GRU + attention | greedy | 39,7% | 0,890 | 0,915 |
+| | beam 5 | 40,9% | 0,894 | 0,923 |
 
-Exact match của Model 2 giảm từ 64% (công thức 1–20 token) xuống 6% (trên 100 token). 19,5% công thức val chỉ sai 1–2 token. Beam 5 sửa đúng thêm 117 công thức nhưng làm sai 47 công thức vốn đúng với greedy; phần lợi rõ hơn ở công thức dài.
+Exact match của Model 2 (LSTM) giảm từ 64% (công thức 1–20 token) xuống 6% (trên 100 token). 19,5% công thức val chỉ sai 1–2 token. Beam 5 sửa đúng thêm 117 công thức nhưng làm sai 47 công thức vốn đúng với greedy (bản GRU: 106 và 31); phần lợi rõ hơn ở công thức dài.
 
-Kết quả trên tập test (exact match, BLEU-4, edit similarity): chưa chạy, cập nhật sau khi chốt mô hình.
+**Kết quả cuối trên tập test** (6.788 ảnh). Cấu hình chốt trên val trước khi chạy test: 4 mô hình với trọng số của epoch có `val_loss` thấp nhất, mỗi mô hình sinh chuỗi bằng cả greedy và beam 5. Test chỉ chạy 1 lần, không chọn gì dựa trên kết quả test.
+
+| | Sinh chuỗi | Exact match | BLEU-4 | Edit similarity |
+|---|---|---|---|---|
+| Model 1: DenseNet + LSTM | greedy | 0,9% | 0,392 | 0,435 |
+| | beam 5 | 1,1% | 0,402 | 0,446 |
+| Model 1: DenseNet + GRU | greedy | 0,8% | 0,401 | 0,445 |
+| | beam 5 | 1,0% | 0,409 | 0,452 |
+| Model 2: DenseNet + LSTM + attention | greedy | 40,0% | 0,892 | 0,917 |
+| | beam 5 | **40,9%** | **0,896** | **0,926** |
+| Model 2: DenseNet + GRU + attention | greedy | 39,5% | 0,889 | 0,914 |
+| | beam 5 | 40,7% | 0,895 | 0,924 |
+
+Nhận xét:
+
+- **Attention là yếu tố quyết định.** Không có attention, decoder chỉ thấy ảnh qua trạng thái đầu nên gần như không sinh đúng công thức nào (khoảng 1%), edit similarity khoảng 0,44. Có attention, exact match lên khoảng 40% và edit similarity khoảng 0,92.
+- **LSTM và GRU gần như ngang nhau.** Chênh lệch dưới 0,5 điểm % exact match và không quá 0,01 BLEU-4 / edit similarity: bản LSTM nhỉnh hơn ở Model 2, bản GRU nhỉnh hơn ở Model 1. Mức chênh này quá nhỏ để kết luận bên nào tốt hơn. GRU ít tham số hơn (3,79 triệu so với 4,44 triệu ở Model 2) và đạt `val_loss` tốt nhất sớm hơn 3 epoch.
+- **Beam 5 tốt hơn greedy ở cả 4 mô hình, cả 3 chỉ số.** Với Model 2, exact match tăng 0,9 (LSTM) và 1,1 (GRU) điểm %: beam sửa đúng thêm 120 công thức nhưng làm sai 56 (LSTM) và 42 (GRU) công thức vốn đúng với greedy. Đổi lại, beam chậm hơn khoảng 3,5 lần.
+- **Công thức càng dài càng khó.** Exact match của Model 2 (LSTM, greedy) giảm từ 65% (1–20 token) xuống 3% (trên 100 token), nhưng edit similarity chỉ giảm từ 0,92 xuống 0,78: công thức dài vẫn đúng phần lớn, chỉ khó đúng hoàn toàn. 21% công thức test chỉ sai 1–2 token.
+- **Kết quả test khớp với val** (exact match chênh không quá 1,3 điểm %), nên việc chọn epoch và so sánh trên val không làm kết quả bị lạc quan quá mức.
+
+Cấu hình tốt nhất: Model 2 (DenseNet + LSTM + attention) với beam 5. Hình cho báo cáo: `artifacts/figures/` (`by_length_test*.png`, `examples_test*.png`, `training_curves.png`, `attention_map_*.png`).
 
 ## Tài liệu tham khảo
 
