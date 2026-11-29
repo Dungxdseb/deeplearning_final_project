@@ -13,7 +13,13 @@ wheels/
 # data
 data/
 
+<<<<<<< HEAD
 # Task 3 outputs (trained on Kaggle, not pushed)
 task3_im2latex/artifacts/
 
 .ipynb_checkpoints/
+!task2_forecasting/data/
+task2_forecasting/data/*
+!task2_forecasting/data/processed/
+task2_forecasting/data/processed/*
+!task2_forecasting/data/processed/traffic_hourly.csv

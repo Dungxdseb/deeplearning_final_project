@@ -193,7 +193,71 @@
     "hour_sin",
     "weekday_sin",
     "hour_cos",
-    "weekday_cos"
+    "weekday_cos",
+    "is_holiday",
+    "temp",
+    "rain_1h",
+    "snow_1h",
+    "clouds_all",
+    "temp_missing",
+    "rain_1h_missing",
+    "snow_1h_missing",
+    "clouds_all_missing",
+    "weather_Clear",
+    "weather_Clouds",
+    "weather_Drizzle",
+    "weather_Fog",
+    "weather_Haze",
+    "weather_Mist",
+    "weather_Rain",
+    "weather_Smoke",
+    "weather_Snow",
+    "weather_Squall",
+    "weather_Thunderstorm",
+    "weather_main_missing"
   ],
-  "method": "hybrid"
+  "weather_stats": {
+    "median": {
+      "temp": 280.52,
+      "rain_1h": 0.0,
+      "snow_1h": 0.0,
+      "clouds_all": 40.0
+    },
+    "mean": {
+      "temp": 280.2392777014652,
+      "rain_1h": 0.0939560226752579,
+      "snow_1h": 0.00016759383142032254,
+      "clouds_all": 45.53012111823111
+    },
+    "scale": {
+      "temp": 12.947439743586516,
+      "rain_1h": 0.8977717879088823,
+      "snow_1h": 0.0067836542808815325,
+      "clouds_all": 38.71770592517615
+    }
+  },
+  "weather_flags": [
+    "weather_Clear",
+    "weather_Clouds",
+    "weather_Drizzle",
+    "weather_Fog",
+    "weather_Haze",
+    "weather_Mist",
+    "weather_Rain",
+    "weather_Smoke",
+    "weather_Snow",
+    "weather_Squall",
+    "weather_Thunderstorm",
+    "weather_main_missing"
+  ],
+  "decoder_features": [
+    "hour_sin",
+    "weekday_sin",
+    "hour_cos",
+    "weekday_cos",
+    "is_holiday"
+  ],
+  "method": "hybrid",
+  "lookback": 24,
+  "attention": true
 }

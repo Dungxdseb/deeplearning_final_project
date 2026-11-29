@@ -1,7 +1,46 @@
 """Window-local imputation using statistics fitted on observed training values."""
-import numpy as np
+import csv
+from datetime import datetime
+from pathlib import Path
 
-from .data import LOOKBACK, load_hourly, window_indices
+import numpy as np
+import pandas as pd
+from tempfile import NamedTemporaryFile
+
+TASK_DIR = Path(__file__).resolve().parent
+RAW = TASK_DIR / Path("data/raw/Metro_Interstate_Traffic_Volume.csv")
+PROCESSED = TASK_DIR / "data/processed/traffic_hourly.csv"
+LOOKBACK = 24
+HORIZON = 5
+
+
+def load_hourly(path=RAW):
+    hourly = {}
+    with path.open(encoding="utf-8", newline="") as source:
+        for row in csv.DictReader(source):
+            stamp = datetime.fromisoformat(row["date_time"])
+            volume = int(row["traffic_volume"])
+            if volume < 0 or stamp.minute or stamp.second or stamp.microsecond:
+                raise ValueError(f"Invalid hourly observation at {stamp}")
+            if hourly.setdefault(stamp, volume) != volume:
+                raise ValueError(f"Conflicting traffic volumes at {stamp}")
+    times = sorted(hourly)
+    volume = np.array([hourly[t] for t in times], dtype=np.float32)
+    angles = np.array([[t.hour / 24, t.weekday() / 7] for t in times]) * (2 * np.pi)
+    calendar = np.column_stack((np.sin(angles), np.cos(angles))).astype("float32")
+    return np.array(times, dtype="datetime64[h]"), volume, calendar
+
+
+def window_indices(times, start, stop, lookback=LOOKBACK):
+    # All five labels must belong to [start, stop). History may precede start.
+    origins = np.arange(max(start, lookback), stop - HORIZON + 1)
+    first = origins - lookback
+    last = origins + HORIZON - 1
+    span = np.timedelta64(lookback + HORIZON - 1, "h")
+    origins = origins[times[last] - times[first] == span]
+    history = origins[:, None] + np.arange(-lookback, 0)
+    future = origins[:, None] + np.arange(HORIZON)
+    return history, future
 
 VALIDATION_START = np.datetime64("2017-05-10T05")
 TEST_START = np.datetime64("2018-01-19T15")
@@ -14,11 +53,70 @@ def calendar_features(times):
     return np.column_stack((np.sin(angles), np.cos(angles))).astype("float32"), weekdays, hours
 
 
+def build_hourly_table(path=RAW):
+    """Aggregate observations before any split-dependent imputation."""
+    raw = pd.read_csv(path, parse_dates=["date_time"], keep_default_na=False,
+                      na_values=[""]).set_index("date_time")
+    if raw.empty or raw.index.hasnans or (raw.index != raw.index.floor("h")).any():
+        raise ValueError("Expected observations on whole hours")
+    traffic = raw["traffic_volume"].dropna()
+    if ((traffic < 0) | (traffic % 1 != 0)).any():
+        raise ValueError("Invalid traffic volume")
+    grouped = raw.groupby(level=0)
+    if grouped["traffic_volume"].nunique().gt(1).any():
+        raise ValueError("Conflicting traffic volumes at the same hour")
+    hourly = grouped["traffic_volume"].first().to_frame()
+    numeric = raw[["temp", "rain_1h", "snow_1h", "clouds_all"]].copy()
+    numeric["temp"] = numeric["temp"].where(numeric["temp"] > 0)
+    numeric["rain_1h"] = numeric["rain_1h"].where(
+        (numeric["rain_1h"] >= 0) & (numeric["rain_1h"] != 9831.3))
+    numeric["snow_1h"] = numeric["snow_1h"].where(numeric["snow_1h"] >= 0)
+    numeric["clouds_all"] = numeric["clouds_all"].where(numeric["clouds_all"].between(0, 100))
+    hourly = hourly.join(numeric.groupby(level=0).median()).asfreq("h")
+    weather = pd.get_dummies(raw["weather_main"], prefix="weather", dtype=int)
+    weather = weather.groupby(level=0).max().reindex(hourly.index, fill_value=0)
+    weather["weather_main_missing"] = weather.sum(axis=1).eq(0).astype(int)
+    holiday_labels = raw["holiday"].fillna("").str.strip()
+    holiday_dates = raw.index[~holiday_labels.isin(["", "None"])].normalize().unique()
+    table = hourly.join(weather)
+    table["is_holiday"] = table.index.normalize().isin(holiday_dates).astype(int)
+    return table
+
+
+def export_hourly_table(path=RAW, output=PROCESSED):
+    table = build_hourly_table(path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=output.parent, delete=False, suffix=".tmp") as tmp:
+        temporary = Path(tmp.name)
+    try:
+        table.to_csv(temporary, index_label="date_time")
+        temporary.replace(output)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+NUMERIC_WEATHER = ["temp", "rain_1h", "snow_1h", "clouds_all"]
+CALENDAR_COLUMNS = ["hour_sin", "weekday_sin", "hour_cos", "weekday_cos", "is_holiday"]
+
+
+def history_covariates(hourly, times, metadata):
+    calendar = calendar_features(times)[0]
+    numeric = hourly[NUMERIC_WEATHER]
+    stats = metadata["weather_stats"]
+    scaled = (numeric.fillna(stats["median"]) - pd.Series(stats["mean"])) / pd.Series(stats["scale"])
+    flags = hourly.reindex(columns=metadata["weather_flags"], fill_value=0).copy()
+    flags["weather_main_missing"] = flags["weather_main_missing"].fillna(1)
+    return np.column_stack((calendar, hourly["is_holiday"].fillna(0), scaled,
+                            numeric.isna(), flags.fillna(0))).astype("float32")
+
+
 def prepare():
-    observed_times, observed_volume, _ = load_hourly()
-    times = np.arange(observed_times[0], observed_times[-1] + np.timedelta64(1, "h"))
-    volume = np.full(len(times), np.nan, dtype="float32")
-    volume[np.searchsorted(times, observed_times)] = observed_volume
+    if not PROCESSED.exists():
+        export_hourly_table()
+    hourly = pd.read_csv(PROCESSED,
+                         parse_dates=["date_time"])
+    times = hourly["date_time"].to_numpy(dtype="datetime64[h]")
+    volume = hourly["traffic_volume"].to_numpy(dtype=np.float32)
     calendar, weekdays, hours = calendar_features(times)
     train = (times < VALIDATION_START) & np.isfinite(volume)
     mean, scale = float(volume[train].mean()), float(volume[train].std())
@@ -32,7 +130,15 @@ def prepare():
     metadata = dict(mean=mean, scale=scale, profile=profile.tolist(),
                     validation_start=str(VALIDATION_START), test_start=str(TEST_START),
                     features=["volume", "missing", "hour_sin", "weekday_sin", "hour_cos", "weekday_cos"])
-    return times, volume, calendar, metadata
+    observed = hourly.loc[times < VALIDATION_START, NUMERIC_WEATHER]
+    metadata["weather_stats"] = dict(median=observed.median().to_dict(),
+                                     mean=observed.mean().to_dict(),
+                                     scale=observed.std(ddof=0).replace(0, 1).to_dict())
+    metadata["weather_flags"] = sorted(col for col in hourly if col.startswith("weather_"))
+    metadata["features"] = (["volume", "missing"] + CALENDAR_COLUMNS + NUMERIC_WEATHER
+                            + [col + "_missing" for col in NUMERIC_WEATHER] + metadata["weather_flags"])
+    metadata["decoder_features"] = CALENDAR_COLUMNS
+    return times, volume, history_covariates(hourly, times, metadata), metadata
 
 
 def encode_history(history, calendar, times, metadata, method):
@@ -49,15 +155,15 @@ def encode_history(history, calendar, times, metadata, method):
     replacements = profile[weekdays, hours].reshape(history.shape)
     filled[missing] = replacements[missing]
     if method == "hybrid":
-        interior = (columns > 0) & (columns < LOOKBACK - 1)
+        interior = (columns > 0) & (columns < history.shape[1] - 1)
         r, c = rows[interior], columns[interior]
         filled[r, c] = (history[r, c-1] + history[r, c+1]) / 2
     scaled = (filled - metadata["mean"]) / metadata["scale"]
     return np.concatenate((scaled[..., None], missing[..., None], calendar), axis=-1).astype("float32")
 
 
-def make_split(times, volume, calendar, metadata, start, stop, method):
-    past, future = window_indices(times, start, stop)
+def make_split(times, volume, calendar, metadata, start, stop, method, lookback=LOOKBACK):
+    past, future = window_indices(times, start, stop, lookback)
     counts = (~np.isfinite(volume[past])).sum(axis=1)
     input_valid = counts <= (0 if method == "complete" else 1)
     labels_valid = np.isfinite(volume[future]).all(axis=1)
@@ -71,4 +177,9 @@ def make_split(times, volume, calendar, metadata, start, stop, method):
     groups[missing[:, 0]] = "first"
     groups[missing[:, -1]] = "last"
     encoded = encode_history(history, calendar[past], times[past], metadata, method)
-    return (encoded, calendar[future]), volume[future], future, groups, coverage
+    return (encoded, calendar[future, :len(metadata.get("decoder_features", CALENDAR_COLUMNS[:4]))]), volume[future], future, groups, coverage
+
+
+if __name__ == "__main__":
+    export_hourly_table()
+    print(PROCESSED)
