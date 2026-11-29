@@ -18,8 +18,4 @@ data/
 task3_im2latex/artifacts/
 
 .ipynb_checkpoints/
-!task2_forecasting/data/
-task2_forecasting/data/*
-!task2_forecasting/data/processed/
-task2_forecasting/data/processed/*
-!task2_forecasting/data/processed/traffic_hourly.csv
+/task2_forecasting/data/
