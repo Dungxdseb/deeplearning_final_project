@@ -4,36 +4,29 @@
 
 ## Cách chạy
 
-Chạy từ thư mục gốc. Tải dataset vào `data/im2latex-100k/` (chỉ cần 1 lần):
+Mỗi file chạy thẳng từ trên xuống, tham số là biến ở đầu file (đổi trực tiếp trong file rồi chạy lại). Các hàm dùng chung (đọc dữ liệu, dựng mô hình, greedy / beam search) nằm trong `model.py`.
+
+| File | Việc |
+|---|---|
+| `get_latex_dataset.py` | Tải dataset vào `data/im2latex-100k/` (chỉ cần 1 lần) |
+| `eda.py` | In thống kê dữ liệu, lưu hình `eda_*.png` |
+| `model.py` | Các hàm dùng chung, không chạy trực tiếp |
+| `train.py` | Train 1 mô hình, chọn bằng `CELL` (`"lstm"` / `"gru"`) và `USE_ATTENTION` (`True` / `False`) |
+| `evaluate.py` | Đánh giá 4 mô hình, chọn tập bằng `SPLIT` (`"val"` / `"test"`) và cách sinh chuỗi bằng `BEAM` (1 = greedy, 5 = beam search) |
+| `figures.py` | Vẽ hình cho báo cáo |
+
+Chạy từ thư mục gốc:
 
 ```powershell
-uv run python -m task3_im2latex.get_latex_dataset
+uv run python task3_im2latex/get_latex_dataset.py
+uv run python task3_im2latex/eda.py
+uv run python task3_im2latex/evaluate.py
+uv run python task3_im2latex/figures.py
 ```
 
-**EDA**: `uv run python -m task3_im2latex.eda` in thống kê dữ liệu và lưu hình `eda_*.png` vào `artifacts/figures/`.
+**Đánh giá**: `SPLIT = "val"` để kiểm tra và so sánh; `SPLIT = "test"` cho kết quả cuối, chỉ chạy 1 lần sau khi đã chốt mô hình. Kết quả ghi vào `artifacts/eval_<tag>.json` (chỉ số tổng và theo độ dài công thức) và `artifacts/predictions_<tag>.json` (đáp án và dự đoán từng ảnh), với `<tag>` là `val`, `test`, `val_beam5` hoặc `test_beam5`. Beam search chậm hơn greedy khoảng 3,5 lần (trên CPU, khoảng 22 phút cho mô hình attention trên tập val).
 
-**Train** trên Kaggle (cần GPU): tạo notebook, bật GPU và Internet, dán toàn bộ `train.py` vào một ô rồi chọn *Save Version → Save & Run All (Commit)*. Trên GPU T4, mỗi epoch khoảng 11 phút, cả lượt chạy khoảng 7 giờ. Tải thư mục `artifacts/` trong tab Output về `task3_im2latex/artifacts/`. Thư mục này không có trên GitHub (đã gitignore), lấy từ nhóm. Mỗi lượt chạy train 2 mô hình (có và không attention) với cùng loại RNN, chọn bằng `CELL` ở đầu file: hiện là `"gru"` (file kết quả có tiền tố `gru_`); đổi thành `"lstm"` để train lại bản LSTM.
-
-**Đánh giá** (chỉ dự đoán, chạy được trên CPU):
-
-```powershell
-uv run python -m task3_im2latex.evaluate --split val    # kiểm tra, so sánh cấu hình: chạy bao nhiêu lần cũng được
-uv run python -m task3_im2latex.evaluate --split test   # kết quả cuối: chỉ chạy 1 lần, sau khi đã chốt mô hình
-uv run python -m task3_im2latex.evaluate --split val --beam 5   # beam search thay cho greedy (mặc định --beam 1)
-```
-
-Beam search chậm hơn greedy khoảng 3,5 lần (trên CPU, khoảng 22 phút cho mô hình attention trên tập val). Kết quả beam search lưu riêng thành `eval_<split>_beam<k>.json` và `predictions_<split>_beam<k>.json`.
-
-Kết quả ghi vào `artifacts/eval_<split>.json` (chỉ số tổng và theo độ dài công thức) và `artifacts/predictions_<split>.json` (đáp án và dự đoán từng ảnh).
-
-**Hình cho báo cáo** (lưu PNG vào `artifacts/figures/`):
-
-```powershell
-uv run python -m task3_im2latex.figures --split val    # hoặc --split test cho bản cuối
-uv run python -m task3_im2latex.figures --split test --beam 5   # hình 3-4 cho kết quả beam search
-```
-
-Đường loss của 4 mô hình (`training_curves.png`) và attention map của hai bản Model 2 (`attention_map_lstm.png`, `attention_map_gru.png`) chỉ cần artifacts từ Kaggle. Biểu đồ theo độ dài công thức (`by_length_<tag>.png`) và ví dụ đúng/sai (`examples_<tag>.png`) cần chạy `evaluate` với cùng `--split` và `--beam` trước; `<tag>` giống tên file kết quả, ví dụ `test` hoặc `test_beam5`.
+**Hình cho báo cáo** (lưu PNG vào `artifacts/figures/`): đường loss của 4 mô hình (`training_curves.png`) và attention map của hai bản Model 2 (`attention_map_lstm.png`, `attention_map_gru.png`) chỉ cần artifacts từ Kaggle. Biểu đồ theo độ dài công thức (`by_length_test.png`) và ví dụ đúng/sai (`examples_test.png`) vẽ từ kết quả test greedy đã lưu (`eval_test.json`, `predictions_test.json`), không chạy lại test.
 
 ## Dữ liệu
 
@@ -62,11 +55,11 @@ Mọi ảnh đều 320×64, công thức nằm góc trên trái và giữ nguyê
 - **Model 1** (4.180.159 tham số): không attention, decoder chỉ thấy ảnh qua trạng thái đầu.
 - **Model 2** (4.442.304 tham số): ở mỗi bước, attention kiểu Luong (tích vô hướng, có hệ số scale học được) tính trọng số trên 320 vector ảnh. Vector ngữ cảnh được nối với đầu ra LSTM, qua Dense tanh 512 rồi softmax trên 511 token. Không dùng Bahdanau vì `AdditiveAttention` của Keras tạo mảng batch×151×320×512, khoảng 6 GB với batch 64.
 
-**Train** bằng teacher forcing, cross-entropy bỏ qua `<pad>`, Adam 1e-3, batch 64, tối đa 20 epoch, seed 42. Learning rate giảm một nửa khi `val_loss` không giảm sau 1 epoch (tối thiểu 1e-5). Dừng khi `val_loss` không giảm sau 3 epoch, giữ trọng số có `val_loss` thấp nhất. Trước khi train, mô hình phải học thuộc 128 mẫu để kiểm tra code. **Sinh chuỗi** tối đa 151 bước, bằng greedy (mỗi bước chọn token có xác suất cao nhất) hoặc beam search (mỗi bước giữ k chuỗi có tổng log-xác suất cao nhất, cuối cùng chọn chuỗi có log-xác suất trung bình mỗi token cao nhất để không thiên vị chuỗi ngắn).
+**Train** bằng teacher forcing, cross-entropy bỏ qua `<pad>`, Adam 1e-3, batch 64, tối đa 20 epoch, seed 42. Learning rate giảm một nửa khi `val_loss` không giảm sau 1 epoch (tối thiểu 1e-5). Dừng khi `val_loss` không giảm sau 3 epoch, giữ trọng số có `val_loss` thấp nhất. **Sinh chuỗi** tối đa 151 bước, bằng greedy (mỗi bước chọn token có xác suất cao nhất) hoặc beam search (mỗi bước giữ k chuỗi có tổng log-xác suất cao nhất, cuối cùng chọn chuỗi có log-xác suất trung bình mỗi token cao nhất để không thiên vị chuỗi ngắn).
 
 ## Đánh giá
 
-Đầu ra là chuỗi token chứ không phải số, nên dùng các chỉ số chuẩn của bài toán ảnh sang LaTeX thay cho R², NSE, MAE, RMSE (giảng viên đồng ý cho nhóm tự chọn). Cả ba tính trên chuỗi mô hình tự sinh, theo token, 1 là hoàn hảo:
+Đầu ra là chuỗi token chứ không phải số, nên dùng các chỉ số chuẩn của bài toán ảnh sang LaTeX thay cho R², NSE, MAE, RMSE. Cả ba tính trên chuỗi mô hình tự sinh, theo token, 1 là hoàn hảo:
 
 | Chỉ số | Công thức | Ý nghĩa |
 |---|---|---|
@@ -104,7 +97,7 @@ Hai bản Model 1 đến epoch 20 vẫn còn giảm chậm, loss train và val �
 
 Exact match của Model 2 (LSTM) giảm từ 64% (công thức 1–20 token) xuống 6% (trên 100 token). 19,5% công thức val chỉ sai 1–2 token. Beam 5 sửa đúng thêm 117 công thức nhưng làm sai 47 công thức vốn đúng với greedy (bản GRU: 106 và 31); phần lợi rõ hơn ở công thức dài.
 
-**Kết quả cuối trên tập test** (6.788 ảnh). Cấu hình chốt trên val trước khi chạy test: 4 mô hình với trọng số của epoch có `val_loss` thấp nhất, mỗi mô hình sinh chuỗi bằng cả greedy và beam 5. Test chỉ chạy 1 lần, không chọn gì dựa trên kết quả test.
+**Kết quả cuối trên tập test** (6.788 ảnh):
 
 | | Sinh chuỗi | Exact match | BLEU-4 | Edit similarity |
 |---|---|---|---|---|
@@ -125,7 +118,7 @@ Nhận xét:
 - **Công thức càng dài càng khó.** Exact match của Model 2 (LSTM, greedy) giảm từ 65% (1–20 token) xuống 3% (trên 100 token), nhưng edit similarity chỉ giảm từ 0,92 xuống 0,78: công thức dài vẫn đúng phần lớn, chỉ khó đúng hoàn toàn. 21% công thức test chỉ sai 1–2 token.
 - **Kết quả test khớp với val** (exact match chênh không quá 1,3 điểm %), nên việc chọn epoch và so sánh trên val không làm kết quả bị lạc quan quá mức.
 
-Cấu hình tốt nhất: Model 2 (DenseNet + LSTM + attention) với beam 5. Hình cho báo cáo: `artifacts/figures/` (`by_length_test*.png`, `examples_test*.png`, `training_curves.png`, `attention_map_*.png`).
+Cấu hình tốt nhất: Model 2 (DenseNet + LSTM + attention) với beam 5. Hình cho báo cáo: `artifacts/figures/` (`by_length_test.png`, `examples_test.png`, `training_curves.png`, `attention_map_*.png`).
 
 ## Tài liệu tham khảo
 

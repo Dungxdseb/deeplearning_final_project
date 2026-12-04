@@ -13,7 +13,6 @@ wheels/
 # data
 data/
 
-<<<<<<< HEAD
 # Task 3 outputs (trained on Kaggle, not pushed)
 task3_im2latex/artifacts/
 
