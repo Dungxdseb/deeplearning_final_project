@@ -1,6 +1,5 @@
+# Task 3: thống kê dữ liệu và lưu hình ảnh mẫu eda_samples.png
 from collections import Counter
-import matplotlib
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 from model import ARTIFACTS, load_data
