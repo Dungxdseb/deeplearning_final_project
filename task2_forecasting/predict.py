@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import numpy as np
 from tensorflow import keras
-from .preprocessing import load_hourly, LOOKBACK
+from .preprocessing import LOOKBACK
 from .preprocessing import calendar_features, encode_history, build_hourly_table, history_covariates
 
 
@@ -16,17 +16,15 @@ def main():
                         help="Known holiday date in the forecast horizon (repeatable)")
     args = parser.parse_args()
     metadata = json.loads((args.model_dir / "preprocessing.json").read_text())
-    observed_times, observed_volume, _ = load_hourly(args.csv)
-    origin = observed_times[-1] + np.timedelta64(1, "h")
+    hourly = build_hourly_table(args.csv)
+    origin = hourly.index[-1].to_datetime64().astype("datetime64[h]") + np.timedelta64(1, "h")
     lookback = metadata.get("lookback", LOOKBACK)
     history_times = origin + np.arange(-lookback, 0).astype("timedelta64[h]")
-    history = np.full(lookback, np.nan, dtype="float32")
-    selected = observed_times >= history_times[0]
-    history[np.searchsorted(history_times, observed_times[selected])] = observed_volume[selected]
+    history_table = hourly.reindex(history_times)
+    history = history_table["traffic_volume"].to_numpy(dtype="float32")
     calendar, _, _ = calendar_features(history_times)
     if "weather_stats" in metadata:
-        hourly = build_hourly_table(args.csv)
-        calendar = history_covariates(hourly.reindex(history_times), history_times, metadata)
+        calendar = history_covariates(history_table, history_times, metadata)
     encoded = encode_history(history[None], calendar[None], history_times[None],
                              metadata, metadata["method"])
     future = origin + np.arange(5).astype("timedelta64[h]")
@@ -39,6 +37,7 @@ def main():
     model = keras.models.load_model(args.model_dir / "model.keras")
     forecast = model.predict((encoded, future_calendar[None]), verbose=0)[0]
     forecast = forecast * metadata["scale"] + metadata["mean"]
+    forecast = np.maximum(forecast, 0.0)
     print(json.dumps([dict(time=str(t), traffic_volume=float(v))
                       for t, v in zip(future, forecast)], indent=2))
 

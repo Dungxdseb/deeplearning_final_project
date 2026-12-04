@@ -1,6 +1,4 @@
 """Window-local imputation using statistics fitted on observed training values."""
-import csv
-from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -15,20 +13,10 @@ HORIZON = 5
 
 
 def load_hourly(path=RAW):
-    hourly = {}
-    with path.open(encoding="utf-8", newline="") as source:
-        for row in csv.DictReader(source):
-            stamp = datetime.fromisoformat(row["date_time"])
-            volume = int(row["traffic_volume"])
-            if volume < 0 or stamp.minute or stamp.second or stamp.microsecond:
-                raise ValueError(f"Invalid hourly observation at {stamp}")
-            if hourly.setdefault(stamp, volume) != volume:
-                raise ValueError(f"Conflicting traffic volumes at {stamp}")
-    times = sorted(hourly)
-    volume = np.array([hourly[t] for t in times], dtype=np.float32)
-    angles = np.array([[t.hour / 24, t.weekday() / 7] for t in times]) * (2 * np.pi)
-    calendar = np.column_stack((np.sin(angles), np.cos(angles))).astype("float32")
-    return np.array(times, dtype="datetime64[h]"), volume, calendar
+    table = build_hourly_table(path)
+    times = table.index.to_numpy(dtype="datetime64[h]")
+    volume = table["traffic_volume"].to_numpy(dtype=np.float32)
+    return times, volume, calendar_features(times)[0]
 
 
 def window_indices(times, start, stop, lookback=LOOKBACK):
@@ -55,13 +43,32 @@ def calendar_features(times):
 
 def build_hourly_table(path=RAW):
     """Aggregate observations before any split-dependent imputation."""
-    raw = pd.read_csv(path, parse_dates=["date_time"], keep_default_na=False,
-                      na_values=[""]).set_index("date_time")
-    if raw.empty or raw.index.hasnans or (raw.index != raw.index.floor("h")).any():
-        raise ValueError("Expected observations on whole hours")
-    traffic = raw["traffic_volume"].dropna()
-    if ((traffic < 0) | (traffic % 1 != 0)).any():
-        raise ValueError("Invalid traffic volume")
+    raw = pd.read_csv(path, keep_default_na=False, na_values=[""])
+    stamps = raw["date_time"].astype("string").str.strip()
+    # Slash dates use month/day/year. ISO dates retain their explicit order.
+    slash = stamps.str.contains("/", na=False)
+    parsed = pd.to_datetime(stamps.where(~slash), format="ISO8601", errors="coerce")
+    parsed.loc[slash] = pd.to_datetime(
+        stamps.loc[slash], format="%m/%d/%Y %H:%M", errors="coerce")
+    with_seconds = slash & parsed.isna()
+    parsed.loc[with_seconds] = pd.to_datetime(
+        stamps.loc[with_seconds], format="%m/%d/%Y %H:%M:%S", errors="coerce")
+    invalid = parsed.isna() | parsed.ne(parsed.dt.floor("h"))
+    if raw.empty:
+        raise ValueError("CSV has no observations")
+    if invalid.any():
+        row = invalid[invalid].index[0]
+        raise ValueError(f"Invalid hourly date_time at CSV row {row + 2}: {stamps[row]!r}")
+    text = raw["traffic_volume"].astype("string").str.strip().replace("", pd.NA)
+    traffic = pd.to_numeric(text, errors="coerce")
+    invalid = text.notna() & (traffic.isna() | ~np.isfinite(traffic) |
+                              traffic.lt(0) | traffic.mod(1).ne(0))
+    if invalid.any():
+        row = invalid[invalid].index[0]
+        raise ValueError(f"Invalid traffic_volume at CSV row {row + 2}: {text[row]!r}")
+    raw["traffic_volume"] = traffic.astype("float64")
+    raw["date_time"] = parsed
+    raw = raw.set_index("date_time")
     grouped = raw.groupby(level=0)
     if grouped["traffic_volume"].nunique().gt(1).any():
         raise ValueError("Conflicting traffic volumes at the same hour")

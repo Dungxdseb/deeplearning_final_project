@@ -33,6 +33,7 @@ def main():
             batch_size=256, epochs=20, verbose=2,
             callbacks=[tf.keras.callbacks.EarlyStopping(patience=3, restore_best_weights=True)])
         predicted = model.predict(val[0], verbose=0) * metadata["scale"] + metadata["mean"]
+        predicted = np.maximum(predicted, 0.0)
         result = evaluate(val[1], predicted, val[3])
         result["coverage"] = val[4]
         result["coverage"]["evaluable_fraction"] = val[4]["evaluable"] / val[4]["candidates"]
@@ -81,6 +82,7 @@ def main():
         output = ARTIFACTS / name
         model = tf.keras.models.load_model(output / "model.keras")
         predicted = model.predict(test[0], verbose=0) * metadata["scale"] + metadata["mean"]
+        predicted = np.maximum(predicted, 0.0)
         test_results[name] = evaluate(test[1], predicted, test[3])
         save_json(output / "test.json", test_results[name])
         np.savez_compressed(output / "test_predictions.npz", actual=test[1], predicted=predicted,
