@@ -8,7 +8,6 @@ from model import ARTIFACTS, load_data
 FIGURES = ARTIFACTS / "figures"
 FIGURES.mkdir(parents=True, exist_ok=True)
 SPLITS = ["train", "val", "test"]
-COLORS = {"train": "#2a78d6", "val": "#eb6834", "test": "#1baf7a"}
 
 ds = load_data()
 tokens = {}
@@ -26,18 +25,6 @@ for s in SPLITS:
     print("  phan vi 50/90/95/99:", np.percentile(n, [50, 90, 95, 99]))
     print("  cong thuc rong:", (n == 0).sum(), "| dai hon 150 token:", (n > 150).sum())
 
-plt.figure(figsize=(9, 4))
-for s in SPLITS:
-    plt.hist(lengths[s], bins=range(0, 156, 5), density=True, histtype="step", linewidth=2, color=COLORS[s], label=s)
-plt.title("Formula length distribution", loc="left")
-plt.xlabel("Formula length (tokens)")
-plt.ylabel("Density")
-plt.legend(frameon=False)
-plt.grid(axis="y", alpha=0.3)
-plt.gca().spines[["top", "right"]].set_visible(False)
-plt.savefig(FIGURES / "eda_lengths.png", dpi=150, bbox_inches="tight")
-plt.close()
-
 # 2. Từ điển token (xây từ tập train)
 train_tokens = [t for f in tokens["train"] for t in f]
 counts = Counter(train_tokens)
@@ -54,19 +41,6 @@ for s in ["val", "test"]:
             unseen.update(new)
             n_formulas += 1
     print(s, "- token khong co trong train:", len(unseen), "| nam trong", n_formulas, "cong thuc:", sorted(unseen))
-
-top = counts.most_common(30)     # 30 token hay gặp nhất: [(token, số lần), ...]
-names = [t for t, _ in top]
-values = [c for _, c in top]
-plt.figure(figsize=(11, 4))
-plt.bar(names, values, color=COLORS["train"])
-plt.xticks(rotation=60)
-plt.title("30 most frequent tokens (train)", loc="left")
-plt.ylabel("Occurrences")
-plt.grid(axis="y", alpha=0.3)
-plt.gca().spines[["top", "right"]].set_visible(False)
-plt.savefig(FIGURES / "eda_top_tokens.png", dpi=150, bbox_inches="tight")
-plt.close()
 
 # 3. Ảnh: kích thước và chế độ màu của 1000 ảnh ngẫu nhiên mỗi tập, và 3 ảnh mẫu
 rng = np.random.default_rng(0)

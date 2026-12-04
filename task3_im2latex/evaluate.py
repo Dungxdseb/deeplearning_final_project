@@ -1,6 +1,6 @@
-# Task 3 (im2latex-100k): đánh giá 4 mô hình đã train bằng exact match, BLEU-4, edit similarity.
+# Task 3 (im2latex-100k): đánh giá 4 mô hình đã train trên tập test bằng exact match, BLEU-4, edit similarity.
 # Chạy từ thư mục gốc: python task3_im2latex/evaluate.py (chỉ dự đoán, không train, chạy được trên CPU).
-# Đổi SPLIT và BEAM bên dưới. Kết quả lưu vào artifacts/eval_<tag>.json và artifacts/predictions_<tag>.json.
+# Đổi BEAM bên dưới. Kết quả lưu vào artifacts/eval_<tag>.json.
 import json
 import math
 import time
@@ -8,9 +8,8 @@ from collections import Counter
 
 from model import ARTIFACTS, beam_search_decode, build_models, greedy_decode, load_data, to_gray_array
 
-SPLIT = "val"     # "val": kiểm tra, so sánh (chạy bao nhiêu lần cũng được); "test": kết quả cuối, chỉ chạy 1 lần
 BEAM = 1          # 1: greedy; lớn hơn 1: beam search với beam size này
-TAG = SPLIT if BEAM == 1 else f"{SPLIT}_beam{BEAM}"      # tên file kết quả, ví dụ val, test_beam5
+TAG = "test" if BEAM == 1 else f"test_beam{BEAM}"      # tên file kết quả, ví dụ test, test_beam5
 # tên mô hình: (loại RNN, có attention)
 MODELS = {
     "no_attention": ("lstm", False),       # Model 1
@@ -62,19 +61,18 @@ def score(references, hypotheses):
 
 
 # load the dataset
-ds = load_data()[SPLIT]
+ds = load_data()["test"]
 id_to_token = json.loads((ARTIFACTS / "vocab.json").read_text(encoding="utf-8"))
 formulas = list(ds["formula"])
 keep = [i for i, f in enumerate(formulas) if f.split()]   # bỏ công thức rỗng (22 mẫu ở test): không có đáp án
 y_true = [formulas[i].split() for i in keep]
 lengths = [len(r) for r in y_true]
 X = to_gray_array(ds)[keep]
-print(f"{SPLIT}: {len(keep)} samples ({len(formulas) - len(keep)} empty formulas dropped), "
+print(f"test: {len(keep)} samples ({len(formulas) - len(keep)} empty formulas dropped), "
       f"{'greedy' if BEAM == 1 else f'beam search (beam size {BEAM})'}")
 
 # dự đoán và tính chỉ số cho từng mô hình: trên cả tập và theo độ dài công thức
 results = {}
-predictions = {"index": keep, "reference": [" ".join(r) for r in y_true]}
 for name, (cell, use_attention) in MODELS.items():
     start = time.time()
     model, encoder, decoder_step = build_models(cell, use_attention, len(id_to_token))
@@ -84,7 +82,6 @@ for name, (cell, use_attention) in MODELS.items():
     else:
         y_pred = beam_search_decode(encoder, decoder_step, X, id_to_token, BEAM)
     y_pred = [p.split() for p in y_pred]
-    predictions[name] = [" ".join(p) for p in y_pred]
 
     results[name] = score(y_true, y_pred)
     results[name]["by_length"] = {}
@@ -97,5 +94,4 @@ for name, (cell, use_attention) in MODELS.items():
           f"edit similarity {r['edit_similarity']:.4f} ({time.time() - start:.0f}s)")
 
 (ARTIFACTS / f"eval_{TAG}.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
-(ARTIFACTS / f"predictions_{TAG}.json").write_text(json.dumps(predictions, ensure_ascii=False), encoding="utf-8")
 print("Saved to", ARTIFACTS)

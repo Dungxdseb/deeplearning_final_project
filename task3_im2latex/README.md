@@ -9,10 +9,10 @@ Mỗi file chạy thẳng từ trên xuống, tham số là biến ở đầu fi
 | File | Việc |
 |---|---|
 | `get_latex_dataset.py` | Tải dataset vào `data/im2latex-100k/` (chỉ cần 1 lần) |
-| `eda.py` | In thống kê dữ liệu, lưu hình `eda_*.png` |
+| `eda.py` | In thống kê dữ liệu, lưu hình ảnh mẫu `eda_samples.png` |
 | `model.py` | Các hàm dùng chung, không chạy trực tiếp |
 | `train.py` | Train 1 mô hình, chọn bằng `CELL` (`"lstm"` / `"gru"`) và `USE_ATTENTION` (`True` / `False`) |
-| `evaluate.py` | Đánh giá 4 mô hình, chọn tập bằng `SPLIT` (`"val"` / `"test"`) và cách sinh chuỗi bằng `BEAM` (1 = greedy, 5 = beam search) |
+| `evaluate.py` | Đánh giá 4 mô hình trên tập test, chọn cách sinh chuỗi bằng `BEAM` (1 = greedy, 5 = beam search) |
 | `figures.py` | Vẽ hình cho báo cáo |
 
 Chạy từ thư mục gốc:
@@ -24,9 +24,9 @@ uv run python task3_im2latex/evaluate.py
 uv run python task3_im2latex/figures.py
 ```
 
-**Đánh giá**: `SPLIT = "val"` để kiểm tra và so sánh; `SPLIT = "test"` cho kết quả cuối, chỉ chạy 1 lần sau khi đã chốt mô hình. Kết quả ghi vào `artifacts/eval_<tag>.json` (chỉ số tổng và theo độ dài công thức) và `artifacts/predictions_<tag>.json` (đáp án và dự đoán từng ảnh), với `<tag>` là `val`, `test`, `val_beam5` hoặc `test_beam5`. Beam search chậm hơn greedy khoảng 3,5 lần (trên CPU, khoảng 22 phút cho mô hình attention trên tập val).
+**Đánh giá** trên tập test, sau khi đã chốt mô hình. Kết quả ghi vào `artifacts/eval_<tag>.json` (chỉ số tổng và theo độ dài công thức), với `<tag>` là `test` (greedy) hoặc `test_beam5`. Beam search chậm hơn greedy khoảng 3,5 lần.
 
-**Hình cho báo cáo** (lưu PNG vào `artifacts/figures/`): đường loss của 4 mô hình (`training_curves.png`) và attention map của hai bản Model 2 (`attention_map_lstm.png`, `attention_map_gru.png`) chỉ cần artifacts từ Kaggle. Biểu đồ theo độ dài công thức (`by_length_test.png`) và ví dụ đúng/sai (`examples_test.png`) vẽ từ kết quả test greedy đã lưu (`eval_test.json`, `predictions_test.json`), không chạy lại test.
+**Hình cho báo cáo** (lưu PNG vào `artifacts/figures/`): đường loss của 4 mô hình (`training_curves.png`) và attention map của hai bản Model 2 (`attention_map_lstm.png`, `attention_map_gru.png`), chỉ cần artifacts từ Kaggle.
 
 ## Dữ liệu
 
@@ -35,7 +35,7 @@ Dùng nguyên cách chia của [yuntian-deng/im2latex-100k](https://huggingface.
 | Tập | Số ảnh | Dùng để |
 |---|---|---|
 | Train | 55.033 | Train mô hình, xây từ điển |
-| Val | 6.072 | Chọn epoch tốt nhất, giảm learning rate, dừng sớm, so sánh cấu hình |
+| Val | 6.072 | Chọn epoch tốt nhất, giảm learning rate, dừng sớm |
 | Test | 6.810 | Đánh giá cuối. Bỏ 22 ảnh có nhãn rỗng, còn 6.788 ảnh |
 
 Mọi ảnh đều 320×64, công thức nằm góc trên trái và giữ nguyên tỉ lệ. Ảnh được chuyển sang ảnh xám, không resize. Công thức đã tách sẵn token bằng dấu cách: từ điển gồm 507 token của tập train và 4 token đặc biệt `<pad>`, `<start>`, `<end>`, `<unk>`. Công thức dài nhất trong train và val có 150 token, nên chuỗi dài 152 khi thêm `<start>` và `<end>`. Token không có trong train được thay bằng `<unk>`; val và test chỉ có 8 công thức mỗi tập chứa token như vậy. Riêng `{` và `}` chiếm 33,6% số token. Chi tiết: `eda.py`.
@@ -48,7 +48,7 @@ Mọi ảnh đều 320×64, công thức nằm góc trên trái và giữ nguyê
 - 4 khối dense, mỗi khối 4 lớp BN–ReLU–conv 1×1 (4g kênh)–BN–ReLU–conv 3×3 (g kênh), với growth rate g lần lượt là 16, 32, 32, 32. Mỗi lớp nhận đặc trưng của mọi lớp trước nên giữ được chi tiết nhỏ như chỉ số trên và dưới.
 - Giữa các khối chỉ có BN và max pooling (2,2), (2,1), (1,2). Ảnh thu nhỏ đúng 8 lần, thành lưới 8×40 với 64 + 4·(16+32+32+32) = 512 kênh.
 - Lưới được trải thành 320 vector, chiếu về 512 chiều và cộng vector vị trí học được.
-- Mọi lớp BN dùng momentum 0.9. Với mặc định 0.99, mô hình train tốt nhưng khi tự sinh chuỗi lại bỏ qua ảnh (đã kiểm tra trên 8 mẫu: sinh đúng 0/8, đổi sang 0.9 thì 7/8).
+- Mọi lớp BN dùng momentum 0.9. Với mặc định 0.99, mô hình train tốt nhưng khi tự sinh chuỗi lại bỏ qua ảnh.
 
 **Decoder LSTM** 512 chiều, embedding 256 chiều. Trạng thái đầu lấy từ trung bình 320 vector ảnh. Bản **GRU** thay LSTM bằng GRU cùng kích thước (chỉ có trạng thái h, không có c), ít tham số hơn: 3.525.311 (không attention) và 3.787.456 (attention).
 
@@ -67,7 +67,7 @@ Mọi ảnh đều 320×64, công thức nằm góc trên trái và giữ nguyê
 | BLEU-4 | $BP \cdot \exp\big(\tfrac14\sum_{n=1}^{4}\log p_n\big)$ | $p_n$: tỉ lệ n-gram dự đoán có trong đáp án, tính trên cả tập. $BP = 1$ nếu tổng độ dài dự đoán $c$ lớn hơn của đáp án $r$, ngược lại $e^{1-r/c}$ |
 | Edit similarity | $1-\sum_i ED(y_i,\hat y_i) / \sum_i \max(\lvert y_i\rvert,\lvert \hat y_i\rvert)$ | $ED$: số token phải thêm, xoá hoặc thay (Levenshtein) |
 
-BLEU-4 theo đúng định nghĩa gốc, cho kết quả trùng với `nltk` trừ câu dưới 4 token: `nltk` vẫn cộng 1 vào mẫu số nên một dự đoán đúng hoàn toàn chỉ được 0,88. Exact match theo chuỗi token thấp hơn thực tế vì một công thức có thể viết nhiều cách, ví dụ `\qquad` và bảy lần `\;`, hoặc cặp `{ }` thừa bao ngoài, hiển thị giống hệt nhau.
+Exact match theo chuỗi token thấp hơn thực tế vì một công thức có thể viết nhiều cách, ví dụ `\qquad` và bảy lần `\;`, hoặc cặp `{ }` thừa bao ngoài, hiển thị giống hệt nhau.
 
 ## Kết quả
 
@@ -81,21 +81,6 @@ Kết quả khi train (tập val, teacher forcing, chỉ để theo dõi):
 | Model 2: DenseNet + GRU + attention | 10/13 (dừng sớm) | 0,137 | 96,5% |
 
 Hai bản Model 1 đến epoch 20 vẫn còn giảm chậm, loss train và val đều cao (khoảng 0,8 và 1,0): mô hình chưa học đủ (underfit). Hai bản Model 2 thì từ khoảng epoch 10, loss train vẫn giảm còn `val_loss` đi ngang (ở epoch tốt nhất, bản LSTM có loss train 0,055 so với val 0,138): khoảng cách train–val rộng dần, nhưng `val_loss` không tăng trở lại nên nhóm coi là chấp nhận được; dừng sớm đã giữ trọng số của epoch có `val_loss` thấp nhất. Bản GRU đạt mức tương đương bản LSTM nhưng sớm hơn 3 epoch.
-
-Đánh giá trên tập val (6.072 ảnh). Dùng để so sánh và kiểm tra, không phải kết quả cuối:
-
-| | Sinh chuỗi | Exact match | BLEU-4 | Edit similarity |
-|---|---|---|---|---|
-| Model 1: DenseNet + LSTM | greedy | 0,6% | 0,388 | 0,434 |
-| | beam 5 | 0,9% | 0,400 | 0,446 |
-| Model 1: DenseNet + GRU | greedy | 0,5% | 0,396 | 0,442 |
-| | beam 5 | 0,9% | 0,407 | 0,452 |
-| Model 2: DenseNet + LSTM + attention | greedy | 41,0% | 0,892 | 0,918 |
-| | beam 5 | 42,2% | 0,897 | 0,926 |
-| Model 2: DenseNet + GRU + attention | greedy | 39,7% | 0,890 | 0,915 |
-| | beam 5 | 40,9% | 0,894 | 0,923 |
-
-Exact match của Model 2 (LSTM) giảm từ 64% (công thức 1–20 token) xuống 6% (trên 100 token). 19,5% công thức val chỉ sai 1–2 token. Beam 5 sửa đúng thêm 117 công thức nhưng làm sai 47 công thức vốn đúng với greedy (bản GRU: 106 và 31); phần lợi rõ hơn ở công thức dài.
 
 **Kết quả cuối trên tập test** (6.788 ảnh):
 
@@ -114,11 +99,10 @@ Nhận xét:
 
 - **Attention là yếu tố quyết định.** Không có attention, decoder chỉ thấy ảnh qua trạng thái đầu nên gần như không sinh đúng công thức nào (khoảng 1%), edit similarity khoảng 0,44. Có attention, exact match lên khoảng 40% và edit similarity khoảng 0,92.
 - **LSTM và GRU gần như ngang nhau.** Chênh lệch dưới 0,5 điểm % exact match và không quá 0,01 BLEU-4 / edit similarity: bản LSTM nhỉnh hơn ở Model 2, bản GRU nhỉnh hơn ở Model 1. Mức chênh này quá nhỏ để kết luận bên nào tốt hơn. GRU ít tham số hơn (3,79 triệu so với 4,44 triệu ở Model 2) và đạt `val_loss` tốt nhất sớm hơn 3 epoch.
-- **Beam 5 tốt hơn greedy ở cả 4 mô hình, cả 3 chỉ số.** Với Model 2, exact match tăng 0,9 (LSTM) và 1,1 (GRU) điểm %: beam sửa đúng thêm 120 công thức nhưng làm sai 56 (LSTM) và 42 (GRU) công thức vốn đúng với greedy. Đổi lại, beam chậm hơn khoảng 3,5 lần.
-- **Công thức càng dài càng khó.** Exact match của Model 2 (LSTM, greedy) giảm từ 65% (1–20 token) xuống 3% (trên 100 token), nhưng edit similarity chỉ giảm từ 0,92 xuống 0,78: công thức dài vẫn đúng phần lớn, chỉ khó đúng hoàn toàn. 21% công thức test chỉ sai 1–2 token.
-- **Kết quả test khớp với val** (exact match chênh không quá 1,3 điểm %), nên việc chọn epoch và so sánh trên val không làm kết quả bị lạc quan quá mức.
+- **Beam 5 tốt hơn greedy ở cả 4 mô hình, cả 3 chỉ số.** Với Model 2, exact match tăng 0,9 (LSTM) và 1,1 (GRU) điểm %. Đổi lại, beam chậm hơn khoảng 3,5 lần.
+- **Công thức càng dài càng khó.** Exact match của Model 2 (LSTM, greedy) giảm từ 65% (1–20 token) xuống 3% (trên 100 token), nhưng edit similarity chỉ giảm từ 0,92 xuống 0,78: công thức dài vẫn đúng phần lớn, chỉ khó đúng hoàn toàn.
 
-Cấu hình tốt nhất: Model 2 (DenseNet + LSTM + attention) với beam 5. Hình cho báo cáo: `artifacts/figures/` (`by_length_test.png`, `examples_test.png`, `training_curves.png`, `attention_map_*.png`).
+Cấu hình tốt nhất: Model 2 (DenseNet + LSTM + attention) với beam 5. Hình cho báo cáo: `artifacts/figures/` (`training_curves.png`, `attention_map_*.png`).
 
 ## Tài liệu tham khảo
 
