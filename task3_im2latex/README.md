@@ -4,7 +4,7 @@
 
 ## Cách chạy
 
-Mỗi file chạy thẳng từ trên xuống, tham số là biến ở đầu file (đổi trực tiếp trong file rồi chạy lại). Các hàm dùng chung nằm trong `data.py` (đọc và chuẩn bị dữ liệu), `model.py` (kiến trúc mô hình) và `predict.py` (sinh chuỗi bằng greedy / beam search).
+Mỗi file chạy thẳng từ trên xuống, tham số là biến ở đầu file (đổi trực tiếp trong file rồi chạy lại). Các hàm dùng chung nằm trong `data.py` (đọc và chuẩn bị dữ liệu), `model.py` (kiến trúc mô hình) và `decode.py` (sinh chuỗi bằng greedy / beam search).
 
 | File | Việc |
 |---|---|
@@ -12,7 +12,7 @@ Mỗi file chạy thẳng từ trên xuống, tham số là biến ở đầu fi
 | `eda.ipynb` | Notebook EDA: số ảnh, kích thước, nhãn rỗng, ảnh trắng, ảnh mẫu và thống kê token |
 | `data.py` | Đọc dataset, chuyển ảnh xám, mã hoá công thức |
 | `model.py` | Dựng encoder và decoder dùng chung trọng số |
-| `predict.py` | Sinh chuỗi từ ảnh bằng greedy / beam search |
+| `decode.py` | Sinh chuỗi từ ảnh bằng greedy / beam search |
 | `train.py` | Train 1 mô hình, chọn bằng `CELL` (`"lstm"` / `"gru"`) và `USE_ATTENTION` (`True` / `False`) |
 | `evaluate.py` | Đánh giá 4 mô hình trên tập test, chọn cách sinh chuỗi bằng `BEAM` (1 = greedy, 5 = beam search) |
 | `figures.py` | Vẽ hình cho báo cáo |

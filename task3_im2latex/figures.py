@@ -9,18 +9,15 @@ LABELS = {"no_attention": "Model 1: DenseNet + LSTM", "gru_no_attention": "Model
           "attention": "Model 2: DenseNet + LSTM + attention", "gru_attention": "Model 2: DenseNet + GRU + attention"}
 COLORS = {"attention": "#2a78d6", "no_attention": "#eb6834", "gru_attention": "#2a78d6", "gru_no_attention": "#eb6834"}
 
-
 def save(fig, name):
     fig.savefig(FIGURES / name, dpi=150, bbox_inches="tight")
     plt.close(fig)
     print("saved", FIGURES / name)
 
-
 FIGURES.mkdir(exist_ok=True)
 ds = load_data()
 id_to_token = json.loads((ARTIFACTS / "vocab.json").read_text(encoding="utf-8"))
 
-# Hình 1: loss và độ chính xác từng token qua các epoch
 fig, axes = plt.subplots(2, 2, figsize=(12, 8), sharex=True, sharey="col")
 for row, cell in enumerate(["LSTM", "GRU"]):
     names = ["no_attention", "attention"] if cell == "LSTM" else ["gru_no_attention", "gru_attention"]
@@ -43,7 +40,6 @@ axes[1, 0].set_xlabel("Epoch")
 axes[1, 1].set_xlabel("Epoch")
 save(fig, "training_curves.png")
 
-# Hình 2: chỗ Model 2 "nhìn" trên ảnh khi sinh 12 token đầu của 1 ảnh tập val
 example = ds["val"][2]
 image = np.asarray(example["image"].convert("L"))[:, :, None]
 print("TRUE:", " ".join(example["formula"].split()))
@@ -61,7 +57,7 @@ for cell, name in [("lstm", "attention"), ("gru", "gru_attention")]:
         if next_id == END:
             break
         tokens.append(id_to_token[next_id])
-        maps.append(scores[0, 0].reshape(8, 40))     # điểm attention trên lưới 8x40
+        maps.append(scores[0, 0].reshape(8, 40))
         token = np.array([[next_id]], dtype="int32")
     print(name, "PRED:", " ".join(tokens))
 
@@ -69,7 +65,7 @@ for cell, name in [("lstm", "attention"), ("gru", "gru_attention")]:
     fig, axes = plt.subplots(rows, 2, figsize=(12, 1.4 * rows))
     for step, (ax, tok, att) in enumerate(zip(axes.flat, tokens, maps), 1):
         ax.imshow(image[:, :, 0], cmap="gray")
-        ax.imshow(np.kron(att, np.ones((8, 8))), cmap="Oranges", alpha=0.6)   # phóng lưới 8x40 lên 64x320
+        ax.imshow(np.kron(att, np.ones((8, 8))), cmap="Oranges", alpha=0.6)
         ax.set_title(f"step {step}: {tok}", loc="left", fontsize=9)
         ax.set_xticks([])
         ax.set_yticks([])
