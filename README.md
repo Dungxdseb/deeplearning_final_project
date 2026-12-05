@@ -85,7 +85,7 @@ Script tải các split của dataset và lưu bằng `save_to_disk` vào:
 data/im2latex-100k/
 ```
 
-Lần tải đầu cần kết nối Internet. Sau khi tải xong, có thể đọc dữ liệu đã lưu bằng đoạn code dưới đây. Phân tích dữ liệu (EDA) của Task 3 nằm trong `task3_im2latex/eda.py`.
+Lần tải đầu cần kết nối Internet. Sau khi tải xong, có thể đọc dữ liệu đã lưu bằng đoạn code dưới đây. Phân tích dữ liệu (EDA) của Task 3 nằm trong `task3_im2latex/eda.ipynb`.
 
 ```python
 from pathlib import Path

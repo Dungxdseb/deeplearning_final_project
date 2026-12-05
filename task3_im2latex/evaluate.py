@@ -6,17 +6,12 @@ import math
 import time
 from collections import Counter
 
-from model import ARTIFACTS, beam_search_decode, build_models, greedy_decode, load_data, to_gray_array
+from data import load_data, to_gray_array
+from model import ARTIFACTS, MODELS
+from predict import Predictor
 
 BEAM = 1          # 1: greedy; lớn hơn 1: beam search với beam size này
 TAG = "test" if BEAM == 1 else f"test_beam{BEAM}"      # tên file kết quả, ví dụ test, test_beam5
-# tên mô hình: (loại RNN, có attention)
-MODELS = {
-    "no_attention": ("lstm", False),       # Model 1
-    "attention": ("lstm", True),           # Model 2
-    "gru_no_attention": ("gru", False),    # Model 1, decoder GRU
-    "gru_attention": ("gru", True),        # Model 2, decoder GRU
-}
 LENGTH_BINS = [(1, 20), (21, 40), (41, 60), (61, 80), (81, 100), (101, None)]
 
 
@@ -60,38 +55,38 @@ def score(references, hypotheses):
     }
 
 
-# load the dataset
-ds = load_data()["test"]
-id_to_token = json.loads((ARTIFACTS / "vocab.json").read_text(encoding="utf-8"))
-formulas = list(ds["formula"])
-keep = [i for i, f in enumerate(formulas) if f.split()]   # bỏ công thức rỗng (22 mẫu ở test): không có đáp án
-y_true = [formulas[i].split() for i in keep]
-lengths = [len(r) for r in y_true]
-X = to_gray_array(ds)[keep]
-print(f"test: {len(keep)} samples ({len(formulas) - len(keep)} empty formulas dropped), "
-      f"{'greedy' if BEAM == 1 else f'beam search (beam size {BEAM})'}")
+def main():
+    # load the dataset
+    ds = load_data()["test"]
+    formulas = list(ds["formula"])
+    keep = [i for i, f in enumerate(formulas) if f.split()]   # bỏ công thức rỗng (22 mẫu ở test): không có đáp án
+    y_true = [formulas[i].split() for i in keep]
+    lengths = [len(r) for r in y_true]
+    X = to_gray_array(ds)[keep]
+    print(f"test: {len(keep)} samples ({len(formulas) - len(keep)} empty formulas dropped), "
+          f"{'greedy' if BEAM == 1 else f'beam search (beam size {BEAM})'}")
 
-# dự đoán và tính chỉ số cho từng mô hình: trên cả tập và theo độ dài công thức
-results = {}
-for name, (cell, use_attention) in MODELS.items():
-    start = time.time()
-    model, encoder, decoder_step = build_models(cell, use_attention, len(id_to_token))
-    model.load_weights(str(ARTIFACTS / f"{name}.weights.h5"))
-    if BEAM == 1:
-        y_pred = greedy_decode(encoder, decoder_step, X, id_to_token)
-    else:
-        y_pred = beam_search_decode(encoder, decoder_step, X, id_to_token, BEAM)
-    y_pred = [p.split() for p in y_pred]
+    # dự đoán và tính chỉ số cho từng mô hình: trên cả tập và theo độ dài công thức
+    results = {}
+    for name in MODELS:
+        start = time.time()
+        predictor = Predictor(name)
+        y_pred = predictor.predict(X, beam_size=BEAM)
+        y_pred = [p.split() for p in y_pred]
 
-    results[name] = score(y_true, y_pred)
-    results[name]["by_length"] = {}
-    for low, high in LENGTH_BINS:
-        idx = [i for i, n in enumerate(lengths) if n >= low and (high is None or n <= high)]
-        label = f"{low}-{high}" if high else f">{low - 1}"
-        results[name]["by_length"][label] = score([y_true[i] for i in idx], [y_pred[i] for i in idx])
-    r = results[name]
-    print(f"{name}: exact match {r['exact_match']:.4f} | BLEU-4 {r['bleu4']:.4f} | "
-          f"edit similarity {r['edit_similarity']:.4f} ({time.time() - start:.0f}s)")
+        results[name] = score(y_true, y_pred)
+        results[name]["by_length"] = {}
+        for low, high in LENGTH_BINS:
+            idx = [i for i, n in enumerate(lengths) if n >= low and (high is None or n <= high)]
+            label = f"{low}-{high}" if high else f">{low - 1}"
+            results[name]["by_length"][label] = score([y_true[i] for i in idx], [y_pred[i] for i in idx])
+        r = results[name]
+        print(f"{name}: exact match {r['exact_match']:.4f} | BLEU-4 {r['bleu4']:.4f} | "
+              f"edit similarity {r['edit_similarity']:.4f} ({time.time() - start:.0f}s)")
 
-(ARTIFACTS / f"eval_{TAG}.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
-print("Saved to", ARTIFACTS)
+    (ARTIFACTS / f"eval_{TAG}.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+    print("Saved to", ARTIFACTS)
+
+
+if __name__ == "__main__":
+    main()
