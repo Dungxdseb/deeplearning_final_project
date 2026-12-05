@@ -6,9 +6,12 @@ from .metrics import scores
 
 
 def evaluate(actual, predicted, groups):
-    result = {"overall": scores(actual, predicted)}
-    result["horizons"] = [scores(actual[:, h], predicted[:, h]) for h in range(5)]
-    result["groups"] = {}
+    result = {
+        "overall": scores(actual, predicted),
+        "horizons": [scores(actual[:, step], predicted[:, step])
+                     for step in range(actual.shape[1])],
+        "groups": {},
+    }
     for group in ("complete", "interior", "first", "last"):
         selected = groups == group
         if selected.any():
@@ -26,16 +29,17 @@ def print_comparison(path):
             rows.append({
                 "Configuration": name,
                 **result["overall"],
+                "Selection MAE": result.get("selection_MAE"),
+                "Selection windows": result.get("selection_windows"),
                 "Windows": coverage["evaluable"],
                 "Coverage": f"{coverage['evaluable'] / coverage['candidates']:.1%}",
             })
         print(f"\n{split.upper()}")
-        print(pd.DataFrame(rows).to_string(index=False, float_format="{:.3f}".format))
+        table = pd.DataFrame(rows)
+        print(table.to_string(index=False, float_format="{:.3f}".format))
     print("\nSelected:", report["selected"])
 
 
 if __name__ == "__main__":
     path = Path(__file__).parent / "artifacts/comparison.json"
-    if not path.exists():
-        raise SystemExit(f"No completed experiment at {path}")
     print_comparison(path)
