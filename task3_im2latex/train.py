@@ -1,24 +1,15 @@
-# Task 3: train 1 trong 4 mô hình, chọn bằng CELL và USE_ATTENTION bên dưới.
-# Chạy trên Kaggle (cần GPU): ô 1 là "%%writefile model.py" + nội dung model.py, ô 2 là nội dung file này.
 import json
 from collections import Counter
-
 import numpy as np
 import tensorflow as tf
-
-from model import ARTIFACTS, SEQ_LEN, SPECIALS, PAD, START, END, UNK
-from model import load_data, to_gray_array, build_models, greedy_decode
+from data import SPECIALS, PAD, load_data, to_gray_array, encode
+from model import ARTIFACTS, build_models
+from predict import greedy_decode
 
 CELL = "lstm"            # "lstm" hoặc "gru"
 USE_ATTENTION = True     # True: Model 2, False: Model 1
 BATCH_SIZE = 64
 EPOCHS = 20
-
-
-def encode(formula, token_to_id):
-    # công thức -> <start> x1 ... xn <end> <pad> ... <pad> (dài SEQ_LEN)
-    ids = [START] + [token_to_id.get(t, UNK) for t in formula.split()] + [END]
-    return ids + [PAD] * (SEQ_LEN - len(ids))
 
 
 def masked_accuracy(y_true, y_pred):
@@ -31,7 +22,6 @@ def masked_accuracy(y_true, y_pred):
 
 
 tf.keras.utils.set_random_seed(42)
-print("GPU:", tf.config.list_physical_devices("GPU"))
 ARTIFACTS.mkdir(exist_ok=True)
 
 # load the dataset

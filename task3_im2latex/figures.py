@@ -1,10 +1,8 @@
-# Task 3: vẽ hình cho báo cáo, lưu vào artifacts/figures/
 import json
-
 import matplotlib.pyplot as plt
 import numpy as np
-
-from model import ARTIFACTS, START, END, load_data, build_models
+from data import START, END, load_data
+from model import ARTIFACTS, build_models
 
 FIGURES = ARTIFACTS / "figures"
 LABELS = {"no_attention": "Model 1: DenseNet + LSTM", "gru_no_attention": "Model 1: DenseNet + GRU",
@@ -22,8 +20,7 @@ FIGURES.mkdir(exist_ok=True)
 ds = load_data()
 id_to_token = json.loads((ARTIFACTS / "vocab.json").read_text(encoding="utf-8"))
 
-# Hình 1: loss và độ chính xác từng token qua các epoch, hàng trên LSTM, hàng dưới GRU.
-# Nét liền: train, nét đứt: val, chấm tròn: epoch có val_loss thấp nhất (trọng số được giữ lại).
+# Hình 1: loss và độ chính xác từng token qua các epoch
 fig, axes = plt.subplots(2, 2, figsize=(12, 8), sharex=True, sharey="col")
 for row, cell in enumerate(["LSTM", "GRU"]):
     names = ["no_attention", "attention"] if cell == "LSTM" else ["gru_no_attention", "gru_attention"]
@@ -46,7 +43,7 @@ axes[1, 0].set_xlabel("Epoch")
 axes[1, 1].set_xlabel("Epoch")
 save(fig, "training_curves.png")
 
-# Hình 2: chỗ Model 2 "nhìn" trên ảnh khi sinh 12 token đầu của 1 ảnh tập val, bản LSTM và bản GRU
+# Hình 2: chỗ Model 2 "nhìn" trên ảnh khi sinh 12 token đầu của 1 ảnh tập val
 example = ds["val"][2]
 image = np.asarray(example["image"].convert("L"))[:, :, None]
 print("TRUE:", " ".join(example["formula"].split()))

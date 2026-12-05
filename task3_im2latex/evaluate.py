@@ -1,17 +1,17 @@
 # Task 3: đánh giá 4 mô hình đã train trên tập test bằng exact match, BLEU-4, edit similarity.
-# Chỉ dự đoán, không train, nên chạy được trên CPU. Kết quả lưu vào artifacts/eval_<tag>.json.
 import json
 import math
 import time
 from collections import Counter
-
-from model import ARTIFACTS, load_data, to_gray_array, build_models, greedy_decode, beam_search_decode
+from data import load_data, to_gray_array
+from model import ARTIFACTS, build_models
+from predict import greedy_decode, beam_search_decode
 
 BEAM = 1          # 1: greedy; lớn hơn 1: beam search với beam size này
 TAG = "test" if BEAM == 1 else f"test_beam{BEAM}"
 MODELS = {
-    "no_attention": ("lstm", False),       # Model 1
-    "attention": ("lstm", True),           # Model 2
+    "no_attention": ("lstm", False),
+    "attention": ("lstm", True),
     "gru_no_attention": ("gru", False),
     "gru_attention": ("gru", True),
 }
@@ -66,7 +66,7 @@ def score(references, hypotheses):
 ds = load_data()["test"]
 id_to_token = json.loads((ARTIFACTS / "vocab.json").read_text(encoding="utf-8"))
 formulas = list(ds["formula"])
-keep = [i for i, f in enumerate(formulas) if f.split()]   # bỏ 22 công thức rỗng: không có đáp án để so
+keep = [i for i, f in enumerate(formulas) if f.split()]   # bỏ 22 công thức nhãn bị rỗng
 y_true = [formulas[i].split() for i in keep]
 lengths = [len(r) for r in y_true]
 X = to_gray_array(ds)[keep]

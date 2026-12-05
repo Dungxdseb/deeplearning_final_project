@@ -4,29 +4,31 @@
 
 ## Cách chạy
 
-Mỗi file chạy thẳng từ trên xuống, tham số là biến ở đầu file (đổi trực tiếp trong file rồi chạy lại). Các hàm dùng chung (đọc dữ liệu, dựng mô hình, greedy / beam search) nằm trong `model.py`.
+Mỗi file chạy thẳng từ trên xuống, tham số là biến ở đầu file (đổi trực tiếp trong file rồi chạy lại). Các hàm dùng chung nằm trong `data.py` (đọc và chuẩn bị dữ liệu), `model.py` (kiến trúc mô hình) và `predict.py` (sinh chuỗi bằng greedy / beam search).
 
 | File | Việc |
 |---|---|
 | `get_latex_dataset.py` | Tải dataset vào `data/im2latex-100k/` (chỉ cần 1 lần) |
-| `eda.py` | In thống kê dữ liệu, lưu hình ảnh mẫu `eda_samples.png` |
-| `model.py` | Các hàm dùng chung, không chạy trực tiếp |
+| `eda.ipynb` | Notebook EDA: số ảnh, kích thước, nhãn rỗng, ảnh trắng, ảnh mẫu và thống kê token |
+| `data.py` | Đọc dataset, chuyển ảnh xám, mã hoá công thức |
+| `model.py` | Dựng encoder và decoder dùng chung trọng số |
+| `predict.py` | Sinh chuỗi từ ảnh bằng greedy / beam search |
 | `train.py` | Train 1 mô hình, chọn bằng `CELL` (`"lstm"` / `"gru"`) và `USE_ATTENTION` (`True` / `False`) |
 | `evaluate.py` | Đánh giá 4 mô hình trên tập test, chọn cách sinh chuỗi bằng `BEAM` (1 = greedy, 5 = beam search) |
 | `figures.py` | Vẽ hình cho báo cáo |
 
-Chạy từ thư mục gốc:
+Mở `eda.ipynb` trong Jupyter hoặc VS Code và chạy các cell từ trên xuống. Các file còn lại chạy từ thư mục gốc:
 
 ```powershell
 uv run python task3_im2latex/get_latex_dataset.py
-uv run python task3_im2latex/eda.py
+uv run python task3_im2latex/train.py
 uv run python task3_im2latex/evaluate.py
 uv run python task3_im2latex/figures.py
 ```
 
 **Đánh giá** trên tập test, sau khi đã chốt mô hình. Kết quả ghi vào `artifacts/eval_<tag>.json` (chỉ số tổng và theo độ dài công thức), với `<tag>` là `test` (greedy) hoặc `test_beam5`. Beam search chậm hơn greedy khoảng 3,5 lần.
 
-**Hình cho báo cáo** (lưu PNG vào `artifacts/figures/`): đường loss của 4 mô hình (`training_curves.png`) và attention map của hai bản Model 2 (`attention_map_lstm.png`, `attention_map_gru.png`), chỉ cần artifacts từ Kaggle.
+**Hình cho báo cáo** (lưu PNG vào `artifacts/figures/`): đường loss của 4 mô hình (`training_curves.png`) và attention map của hai bản Model 2 (`attention_map_lstm.png`, `attention_map_gru.png`), chỉ cần trọng số và lịch sử train đã lưu trong `artifacts/`.
 
 ## Dữ liệu
 
@@ -38,7 +40,7 @@ Dùng nguyên cách chia của [yuntian-deng/im2latex-100k](https://huggingface.
 | Val | 6.072 | Chọn epoch tốt nhất, giảm learning rate, dừng sớm |
 | Test | 6.810 | Đánh giá cuối. Bỏ 22 ảnh có nhãn rỗng, còn 6.788 ảnh |
 
-Mọi ảnh đều 320×64, công thức nằm góc trên trái và giữ nguyên tỉ lệ. Ảnh được chuyển sang ảnh xám, không resize. Công thức đã tách sẵn token bằng dấu cách: từ điển gồm 507 token của tập train và 4 token đặc biệt `<pad>`, `<start>`, `<end>`, `<unk>`. Công thức dài nhất trong train và val có 150 token, nên chuỗi dài 152 khi thêm `<start>` và `<end>`. Token không có trong train được thay bằng `<unk>`; val và test chỉ có 8 công thức mỗi tập chứa token như vậy. Riêng `{` và `}` chiếm 33,6% số token. Chi tiết: `eda.py`.
+Mọi ảnh đều 320×64, công thức nằm góc trên trái và giữ nguyên tỉ lệ. Ảnh được chuyển sang ảnh xám, không resize. Công thức đã tách sẵn token bằng dấu cách: từ điển gồm 507 token của tập train và 4 token đặc biệt `<pad>`, `<start>`, `<end>`, `<unk>`. Công thức dài nhất trong train và val có 150 token, nên chuỗi dài 152 khi thêm `<start>` và `<end>`. Token không có trong train được thay bằng `<unk>`; val và test chỉ có 8 công thức mỗi tập chứa token như vậy. Riêng `{` và `}` chiếm 33,6% số token. Chi tiết: `eda.ipynb`.
 
 ## Mô hình
 
