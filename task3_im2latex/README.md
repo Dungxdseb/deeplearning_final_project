@@ -4,31 +4,26 @@
 
 ## Cách chạy
 
-Mỗi file chạy thẳng từ trên xuống, tham số là biến ở đầu file (đổi trực tiếp trong file rồi chạy lại). Các hàm dùng chung nằm trong `data.py` (đọc và chuẩn bị dữ liệu), `model.py` (kiến trúc mô hình) và `decode.py` (sinh chuỗi bằng greedy / beam search).
+Mỗi file chạy thẳng từ trên xuống, tham số là biến ở đầu file.
 
 | File | Việc |
 |---|---|
 | `get_latex_dataset.py` | Tải dataset vào `data/im2latex-100k/` (chỉ cần 1 lần) |
 | `eda.ipynb` | Notebook EDA: số ảnh, kích thước, nhãn rỗng, ảnh trắng, ảnh mẫu và thống kê token |
-| `data.py` | Đọc dataset, chuyển ảnh xám, mã hoá công thức |
-| `model.py` | Dựng encoder và decoder dùng chung trọng số |
-| `decode.py` | Sinh chuỗi từ ảnh bằng greedy / beam search |
-| `train.py` | Train 1 mô hình, chọn bằng `CELL` (`"lstm"` / `"gru"`) và `USE_ATTENTION` (`True` / `False`) |
-| `evaluate.py` | Đánh giá 4 mô hình trên tập test, chọn cách sinh chuỗi bằng `BEAM` (1 = greedy, 5 = beam search) |
-| `figures.py` | Vẽ hình cho báo cáo |
+| `data.py` | Xử lý dữ liệu: đọc dataset, xây từ điển từ tập train, chuyển ảnh xám, mã hoá công thức |
+| `model.py` | Mô hình: encoder và decoder dùng chung trọng số |
+| `train.py` | Train 1 mô hình, chọn bằng `CELL` (`"lstm"` / `"gru"`) và `USE_ATTENTION` (`True` / `False`), lưu trọng số vào `artifacts/<tên mô hình>.weights.h5` |
+| `evaluate.py` | Sinh chuỗi bằng greedy và beam search, tính chỉ số của 4 mô hình trên tập test và in ra terminal |
 
-Mở `eda.ipynb` trong Jupyter hoặc VS Code và chạy các cell từ trên xuống. Các file còn lại chạy từ thư mục gốc:
+Mở `eda.ipynb` trong Jupyter hoặc VS Code và chạy các cell từ trên xuống. Các file còn lại chạy từ thư mục gốc (chạy `train.py` 4 lần, mỗi lần đổi `CELL` / `USE_ATTENTION`, trước khi chạy `evaluate.py`):
 
 ```powershell
 uv run python task3_im2latex/get_latex_dataset.py
 uv run python task3_im2latex/train.py
 uv run python task3_im2latex/evaluate.py
-uv run python task3_im2latex/figures.py
 ```
 
-**Đánh giá** trên tập test, sau khi đã chốt mô hình. Kết quả ghi vào `artifacts/eval_<tag>.json` (chỉ số tổng và theo độ dài công thức), với `<tag>` là `test` (greedy) hoặc `test_beam5`. Beam search chậm hơn greedy khoảng 3,5 lần.
-
-**Hình cho báo cáo** (lưu PNG vào `artifacts/figures/`): đường loss của 4 mô hình (`training_curves.png`) và attention map của hai bản Model 2 (`attention_map_lstm.png`, `attention_map_gru.png`), chỉ cần trọng số và lịch sử train đã lưu trong `artifacts/`.
+Từ điển được xây lại từ tập train mỗi lần chạy, sắp theo tần suất rồi theo thứ tự chữ, nên lần nào cũng giống nhau và không cần lưu ra file. `evaluate.py` in exact match, BLEU-4 và edit similarity của từng mô hình với greedy và beam 5, cho cả tập test và từng nhóm độ dài công thức. Beam search chậm hơn greedy khoảng 3,5 lần.
 
 ## Dữ liệu
 
@@ -57,7 +52,7 @@ Mọi ảnh đều 320×64, công thức nằm góc trên trái và giữ nguyê
 - **Model 1** (4.180.159 tham số): không attention, decoder chỉ thấy ảnh qua trạng thái đầu.
 - **Model 2** (4.442.304 tham số): ở mỗi bước, attention kiểu Luong (tích vô hướng, có hệ số scale học được) tính trọng số trên 320 vector ảnh. Vector ngữ cảnh được nối với đầu ra LSTM, qua Dense tanh 512 rồi softmax trên 511 token. Không dùng Bahdanau vì `AdditiveAttention` của Keras tạo mảng batch×151×320×512, khoảng 6 GB với batch 64.
 
-**Train** bằng teacher forcing, cross-entropy bỏ qua `<pad>`, Adam 1e-3, batch 64, tối đa 20 epoch, seed 42. Learning rate giảm một nửa khi `val_loss` không giảm sau 1 epoch (tối thiểu 1e-5). Dừng khi `val_loss` không giảm sau 3 epoch, giữ trọng số có `val_loss` thấp nhất. **Sinh chuỗi** tối đa 151 bước, bằng greedy (mỗi bước chọn token có xác suất cao nhất) hoặc beam search (mỗi bước giữ k chuỗi có tổng log-xác suất cao nhất, cuối cùng chọn chuỗi có log-xác suất trung bình mỗi token cao nhất để không thiên vị chuỗi ngắn).
+**Train** bằng teacher forcing, cross-entropy bỏ qua `<pad>`, Adam 1e-3, batch 64, tối đa 20 epoch. Code không cố định seed nên train lại sẽ cho kết quả hơi khác các bảng dưới. Learning rate giảm một nửa khi `val_loss` không giảm sau 1 epoch (tối thiểu 1e-5). Dừng khi `val_loss` không giảm sau 3 epoch, giữ trọng số có `val_loss` thấp nhất. **Sinh chuỗi** tối đa 151 bước, bằng greedy (mỗi bước chọn token có xác suất cao nhất) hoặc beam search (mỗi bước giữ k chuỗi có tổng log-xác suất cao nhất, cuối cùng chọn chuỗi có log-xác suất trung bình mỗi token cao nhất để không thiên vị chuỗi ngắn).
 
 ## Đánh giá
 
@@ -104,7 +99,7 @@ Nhận xét:
 - **Beam 5 tốt hơn greedy ở cả 4 mô hình, cả 3 chỉ số.** Với Model 2, exact match tăng 0,9 (LSTM) và 1,1 (GRU) điểm %. Đổi lại, beam chậm hơn khoảng 3,5 lần.
 - **Công thức càng dài càng khó.** Exact match của Model 2 (LSTM, greedy) giảm từ 65% (1–20 token) xuống 3% (trên 100 token), nhưng edit similarity chỉ giảm từ 0,92 xuống 0,78: công thức dài vẫn đúng phần lớn, chỉ khó đúng hoàn toàn.
 
-Cấu hình tốt nhất: Model 2 (DenseNet + LSTM + attention) với beam 5. Hình cho báo cáo: `artifacts/figures/` (`training_curves.png`, `attention_map_*.png`).
+Cấu hình tốt nhất: Model 2 (DenseNet + LSTM + attention) với beam 5.
 
 ## Tài liệu tham khảo
 

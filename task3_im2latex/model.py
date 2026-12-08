@@ -1,7 +1,6 @@
 from pathlib import Path
-from tensorflow.keras import layers
-from tensorflow.keras.models import Model
-from data import IMG_H, IMG_W, SEQ_LEN
+from tensorflow.keras import Model, layers
+from data import SEQ_LEN
 
 ARTIFACTS = Path(__file__).resolve().parent / "artifacts"
 EMB = 256
@@ -9,7 +8,7 @@ UNITS = 512
 
 class PositionEmbedding(layers.Layer):
     def build(self, input_shape):
-        self.pos = self.add_weight(shape=tuple(input_shape[1:]), initializer="random_normal", name="pos")
+        self.pos = self.add_weight(shape=input_shape[1:], initializer="random_normal")
 
     def call(self, x):
         return x + self.pos
@@ -26,7 +25,7 @@ def dense_block(x, n_layers, growth):
     return x
 
 def build_models(cell, use_attention, vocab_size):
-    image = layers.Input(shape=(IMG_H, IMG_W, 1), name="image")
+    image = layers.Input(shape=(64, 320, 1))
     x = layers.Rescaling(1 / 255)(image)
     x = layers.Conv2D(64, 3, padding="same", use_bias=False)(x)
     x = layers.BatchNormalization(momentum=0.9)(x)
@@ -43,7 +42,7 @@ def build_models(cell, use_attention, vocab_size):
     init_states = [layers.Dense(UNITS, activation="tanh")(pooled)]
     if cell == "lstm":
         init_states.append(layers.Dense(UNITS, activation="tanh")(pooled))
-    encoder = Model(inputs=image, outputs=[features] + init_states)
+    encoder = Model(image, [features] + init_states)
 
     embedding = layers.Embedding(vocab_size, EMB)
     if cell == "lstm":
@@ -54,26 +53,20 @@ def build_models(cell, use_attention, vocab_size):
     combine = layers.Dense(UNITS, activation="tanh")
     classifier = layers.Dense(vocab_size)
 
-    tokens = layers.Input(shape=(SEQ_LEN - 1,), dtype="int32", name="dec_in")
+    tokens = layers.Input(shape=(SEQ_LEN - 1,), dtype="int32")
     out = rnn(embedding(tokens), initial_state=init_states)[0]
     if use_attention:
-        context, _ = attention([out, features], return_attention_scores=True)
+        context = attention([out, features])
         out = layers.Concatenate()([out, context])
-    outputs = classifier(combine(out))
-    name = "attention" if use_attention else "no_attention"
-    if cell == "gru":
-        name = "gru_" + name
-    model = Model(inputs=[image, tokens], outputs=outputs, name=name)
+    name = ("gru_" if cell == "gru" else "") + ("attention" if use_attention else "no_attention")
+    model = Model([image, tokens], classifier(combine(out)), name=name)
 
     step_token = layers.Input(shape=(1,), dtype="int32")
     step_feats = layers.Input(shape=(320, UNITS))
     step_states = [layers.Input(shape=(UNITS,)) for _ in init_states]
     out, *new_states = rnn(embedding(step_token), initial_state=step_states)
     if use_attention:
-        context, scores = attention([out, step_feats], return_attention_scores=True)
+        context = attention([out, step_feats])
         out = layers.Concatenate()([out, context])
-    outputs = [classifier(combine(out))] + new_states
-    if use_attention:
-        outputs.append(scores)
-    decoder_step = Model(inputs=[step_token, step_feats] + step_states, outputs=outputs)
+    decoder_step = Model([step_token, step_feats] + step_states, [classifier(combine(out))] + new_states)
     return model, encoder, decoder_step

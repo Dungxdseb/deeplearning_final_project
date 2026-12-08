@@ -1,21 +1,56 @@
-import json
 import math
-import time
 from collections import Counter
-from data import load_data, to_gray_array
+import numpy as np
+from data import SEQ_LEN, START, END, load_data, build_vocab, to_images
 from model import ARTIFACTS, build_models
-from decode import greedy_decode, beam_search_decode
 
-BEAM = 1
-TAG = "test" if BEAM == 1 else f"test_beam{BEAM}"
-MODELS = {
-    "no_attention": ("lstm", False),
-    "attention": ("lstm", True),
-    "gru_no_attention": ("gru", False),
-    "gru_attention": ("gru", True),
-}
+MODELS = {"no_attention": ("lstm", False), "attention": ("lstm", True),
+          "gru_no_attention": ("gru", False), "gru_attention": ("gru", True)}
 LENGTH_BINS = {"1-20": (1, 20), "21-40": (21, 40), "41-60": (41, 60),
                "61-80": (61, 80), "81-100": (81, 100), ">100": (101, 1000)}
+
+def decode(encoder, decoder_step, images, vocab, k):
+    results = []
+    batch_size = 320 // k
+    for start in range(0, len(images), batch_size):
+        feats, *states = encoder.predict_on_batch(images[start:start + batch_size])
+        b = len(feats)
+        feats = np.repeat(feats, k, axis=0)
+        states = [np.repeat(s, k, axis=0) for s in states]
+        token = np.full((b * k, 1), START, dtype="int32")
+        scores = np.tile([0.0] + [-np.inf] * (k - 1), b)
+        finished = np.zeros(b * k, dtype=bool)
+        lengths = np.zeros(b * k)
+        history = np.zeros((b * k, 0), dtype="int32")
+        for _ in range(SEQ_LEN - 1):
+            outputs = decoder_step.predict_on_batch([token, feats] + states)
+            logits = outputs[0][:, 0].astype("float64")
+            logits -= logits.max(axis=1, keepdims=True)
+            logp = logits - np.log(np.exp(logits).sum(axis=1, keepdims=True))
+            logp[finished] = -np.inf
+            logp[finished, END] = 0.0  # chuỗi đã kết thúc chỉ được nối thêm <end>, điểm không đổi
+            total = (scores[:, None] + logp).reshape(b, -1)
+            best = np.argsort(-total, axis=1)[:, :k]
+            parent = (best // len(vocab) + np.arange(b)[:, None] * k).ravel()
+            token = (best % len(vocab)).reshape(-1, 1).astype("int32")
+            scores = np.take_along_axis(total, best, axis=1).ravel()
+            history = np.concatenate([history[parent], token], axis=1)
+            lengths = lengths[parent] + ~finished[parent]
+            finished = finished[parent] | (token[:, 0] == END)
+            states = [s[parent] for s in outputs[1:]]
+            if finished.all():
+                break
+
+        best_beam = (scores / lengths).reshape(b, k).argmax(axis=1) + np.arange(b) * k
+        for ids in history[best_beam]:
+            tokens = []
+            for i in ids:
+                if i == END:
+                    break
+                if i != START:
+                    tokens.append(vocab[i])
+            results.append(tokens)
+    return results
 
 def edit_distance(a, b):
     prev = list(range(len(b) + 1))
@@ -43,44 +78,27 @@ def corpus_bleu4(references, hypotheses):
     log_precision = sum(math.log(m / t) for m, t in zip(matches, totals)) / 4
     return brevity * math.exp(log_precision)
 
-def score(references, hypotheses):
+def report(label, references, hypotheses):
+    exact = sum(r == h for r, h in zip(references, hypotheses)) / len(references)
     distance = sum(edit_distance(r, h) for r, h in zip(references, hypotheses))
     longest = sum(max(len(r), len(h)) for r, h in zip(references, hypotheses))
-    return {
-        "n": len(references),
-        "exact_match": sum(r == h for r, h in zip(references, hypotheses)) / len(references),
-        "bleu4": corpus_bleu4(references, hypotheses),
-        "edit_similarity": 1 - distance / longest,
-    }
+    print(f"{label:35} n={len(references):5}  exact_match={exact:.4f}  "
+          f"bleu4={corpus_bleu4(references, hypotheses):.4f}  edit_similarity={1 - distance / longest:.4f}")
 
-ds = load_data()["test"]
-id_to_token = json.loads((ARTIFACTS / "vocab.json").read_text(encoding="utf-8"))
-formulas = list(ds["formula"])
-keep = [i for i, f in enumerate(formulas) if f.split()]
-y_true = [formulas[i].split() for i in keep]
-lengths = [len(r) for r in y_true]
-X = to_gray_array(ds)[keep]
-print("Test:", len(keep), "anh | bo", len(formulas) - len(keep), "cong thuc rong | beam size:", BEAM)
+ds = load_data()
+vocab = build_vocab(ds["train"]["formula"])
+formulas = ds["test"]["formula"]
+keep = [i for i, f in enumerate(formulas) if f.split()]  # bỏ 22 công thức rỗng
+references = [formulas[i].split() for i in keep]
+images = to_images(ds["test"])[keep]
 
-results = {}
 for name, (cell, use_attention) in MODELS.items():
-    start = time.time()
-    model, encoder, decoder_step = build_models(cell, use_attention, len(id_to_token))
-    model.load_weights(str(ARTIFACTS / f"{name}.weights.h5"))
-    if BEAM == 1:
-        y_pred = greedy_decode(encoder, decoder_step, X, id_to_token)
-    else:
-        y_pred = beam_search_decode(encoder, decoder_step, X, id_to_token, BEAM)
-    y_pred = [p.split() for p in y_pred]
-
-    results[name] = score(y_true, y_pred)
-    results[name]["by_length"] = {}
-    for label, (low, high) in LENGTH_BINS.items():
-        idx = [i for i, n in enumerate(lengths) if low <= n <= high]
-        results[name]["by_length"][label] = score([y_true[i] for i in idx], [y_pred[i] for i in idx])
-    r = results[name]
-    print(name, "| exact match", round(r["exact_match"], 4), "| BLEU-4", round(r["bleu4"], 4),
-          "| edit similarity", round(r["edit_similarity"], 4), "|", round(time.time() - start), "s")
-
-(ARTIFACTS / f"eval_{TAG}.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
-print("Saved to", ARTIFACTS)
+    model, encoder, decoder_step = build_models(cell, use_attention, len(vocab))
+    model.load_weights(ARTIFACTS / f"{name}.weights.h5")
+    for k in (1, 5):
+        hypotheses = decode(encoder, decoder_step, images, vocab, k)
+        method = name + (" greedy" if k == 1 else " beam 5")
+        report(method, references, hypotheses)
+        for label, (low, high) in LENGTH_BINS.items():
+            idx = [i for i, r in enumerate(references) if low <= len(r) <= high]
+            report(f"{method} {label}", [references[i] for i in idx], [hypotheses[i] for i in idx])
