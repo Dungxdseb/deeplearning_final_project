@@ -19,3 +19,5 @@ task3_im2latex/artifacts/
 .ipynb_checkpoints/
 /task2_forecasting/data/
 /task2_forecasting/artifacts/
+
+/task2_forecasting/saved_models/
